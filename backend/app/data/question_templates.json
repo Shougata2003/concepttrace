@@ -1,0 +1,158 @@
+[
+  {
+    "template_id": "LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "while_ptr_next_to_ptr",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "Suppose the loop condition on `{ptr}.{next_attr}` is changed to `while {ptr} is not None:`. Predict how the output and final state of `{ptr}` change.",
+    "followup_trace_prompt": "Trace the modified code on the linked list [10] -> [20] -> None and list every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "None"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} == None` instead of `{ptr}` pointing to the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head = None`) runs safely without raising an `AttributeError`."
+      }
+    ]
+  },
+  {
+    "template_id": "LL_EXPLAIN_01",
+    "concept": "linked_list_traversal",
+    "question_type": "explain",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "Why does the original loop check `{ptr}.{next_attr}` in its condition instead of checking `{ptr}` directly?",
+    "followup_trace_prompt": null,
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "None"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Checking `{ptr}.{next_attr}` stops the loop when `{ptr}` reaches the tail node whose `{next_attr}` is `None`."
+      },
+      {
+        "id": "INV_2",
+        "description": "Stopping at the tail node preserves a reference to the last node rather than advancing `{ptr}` to `None`."
+      }
+    ]
+  },
+  {
+    "template_id": "LL_EDGE_01",
+    "concept": "linked_list_traversal",
+    "question_type": "edge_case",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In the original code, what happens at runtime if `{ptr}` is initially `None` (an empty linked list)?",
+    "followup_trace_prompt": null,
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Evaluating `{ptr}.{next_attr}` when `{ptr}` is `None` raises an `AttributeError`."
+      }
+    ]
+  },
+  {
+    "template_id": "LL_APPLY_01",
+    "concept": "linked_list_traversal",
+    "question_type": "apply",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "How would you modify the loop condition and body using `{ptr}` and `{ptr}.{next_attr}` to visit every node safely even when the list is empty?",
+    "followup_trace_prompt": null,
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "None"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Check `while {ptr} is not None:` before accessing `{ptr}` attributes."
+      },
+      {
+        "id": "INV_2",
+        "description": "Advance `{ptr} = {ptr}.{next_attr}` on each iteration so the loop terminates."
+      }
+    ]
+  },
+  {
+    "template_id": "LL_DEBUG_01",
+    "concept": "linked_list_traversal",
+    "question_type": "debug",
+    "requires_mutation": true,
+    "mutation_kind": "remove_ptr_advance",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In this modified version, `{ptr} = {ptr}.{next_attr}` has been removed from the loop body. What runtime behavior will occur and why?",
+    "followup_trace_prompt": null,
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Without `{ptr} = {ptr}.{next_attr}`, `{ptr}` never advances to the next node."
+      },
+      {
+        "id": "INV_2",
+        "description": "If `{ptr}.{next_attr}` is truthy/non-None, the loop runs indefinitely as an infinite loop."
+      }
+    ]
+  },
+  {
+    "template_id": "LOOP_PREDICT_01",
+    "concept": "loops",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "range_len_minus_one_to_len",
+    "required_bindings": ["seq"],
+    "prompt_template": "The loop bound was changed from `range(len({seq}) - 1)` to `range(len({seq}))`. What changes during execution?",
+    "followup_trace_prompt": null,
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The loop performs one additional iteration at index `len({seq}) - 1`."
+      },
+      {
+        "id": "INV_2",
+        "description": "Any indexing of `{seq}[i + 1]` on the final iteration raises an `IndexError`."
+      }
+    ]
+  },
+  {
+    "template_id": "FUNC_PREDICT_01",
+    "concept": "functions",
+    "question_type": "predict",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "required_bindings": ["func_name"],
+    "prompt_template": "In function `{func_name}`, what changes for callers if its `return` statement is omitted or moved inside a loop?",
+    "followup_trace_prompt": null,
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Omitting `return` causes `{func_name}` to implicitly return `None`."
+      },
+      {
+        "id": "INV_2",
+        "description": "Moving `return` inside a loop exits `{func_name}` immediately on the first iteration it executes."
+      }
+    ]
+  }
+]
