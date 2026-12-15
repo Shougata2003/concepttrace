@@ -1,0 +1,51 @@
+[
+  {
+    "id": "linked_list_traversal",
+    "name": "Linked List Traversal",
+    "description": "Iterating through linked nodes by checking and advancing a pointer across node references.",
+    "importance": 0.95,
+    "enabled": true
+  },
+  {
+    "id": "loops",
+    "name": "Loops",
+    "description": "Repeating execution blocks using while or for iteration constructs.",
+    "importance": 0.85,
+    "enabled": true
+  },
+  {
+    "id": "functions",
+    "name": "Functions",
+    "description": "Encapsulating reusable logic in named function or method definitions.",
+    "importance": 0.8,
+    "enabled": true
+  },
+  {
+    "id": "variables_and_conditions",
+    "name": "Variables and Conditions",
+    "description": "Assigning state to variables and branching execution with conditional statements.",
+    "importance": 0.75,
+    "enabled": false
+  },
+  {
+    "id": "recursion",
+    "name": "Recursion",
+    "description": "Solving problems by having a function call itself on smaller subproblems.",
+    "importance": 0.7,
+    "enabled": false
+  },
+  {
+    "id": "searching_and_sorting",
+    "name": "Searching and Sorting",
+    "description": "Locating elements or ordering collections using standard algorithmic patterns.",
+    "importance": 0.7,
+    "enabled": false
+  },
+  {
+    "id": "basic_time_complexity",
+    "name": "Basic Time Complexity",
+    "description": "Understanding growth rates of operations relative to input size.",
+    "importance": 0.65,
+    "enabled": false
+  }
+]
