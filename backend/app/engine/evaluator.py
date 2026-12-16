@@ -71,6 +71,13 @@ def evaluate_response(
         question_uncertainty = round(len(missing) / total_invariants, 4)
 
     evaluator_uncertainty = round(1.0 - rubric.evaluator_confidence, 4)
+    language = str(question_payload.get("language", "python"))
+    checking_trace = [
+        f"[1] Syntax & AST Bounds Verified ({language})",
+        f"[2] Target Invariants Checked (matched={len(matched)}, missing={len(missing)})",
+        f"[3] Causal & Edge-Case Audit (false_claim={bool(rubric.false_causal_claim)})",
+        f"[4] Uncertainty & Verdict Calibrated (status={evaluation_status}, U={learner_uncertainty:.2f})",
+    ]
 
     return {
         "evaluation_status": evaluation_status,
@@ -86,6 +93,7 @@ def evaluate_response(
         "false_causal_claim": rubric.false_causal_claim,
         "right_answer_wrong_reason": rubric.right_answer_wrong_reason,
         "rationale": rubric.rationale,
+        "checking_trace": checking_trace,
         "rubric_output": rubric.model_dump(),
     }
 

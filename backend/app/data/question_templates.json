@@ -2,6 +2,7 @@
   {
     "template_id": "LL_PREDICT_01",
     "concept": "linked_list_traversal",
+    "language": "python",
     "question_type": "predict",
     "requires_mutation": true,
     "mutation_kind": "while_ptr_next_to_ptr",
@@ -30,6 +31,7 @@
   {
     "template_id": "LL_EXPLAIN_01",
     "concept": "linked_list_traversal",
+    "language": "python",
     "question_type": "explain",
     "requires_mutation": false,
     "mutation_kind": null,
@@ -54,6 +56,7 @@
   {
     "template_id": "LL_EDGE_01",
     "concept": "linked_list_traversal",
+    "language": "python",
     "question_type": "edge_case",
     "requires_mutation": false,
     "mutation_kind": null,
@@ -71,6 +74,7 @@
   {
     "template_id": "LL_APPLY_01",
     "concept": "linked_list_traversal",
+    "language": "python",
     "question_type": "apply",
     "requires_mutation": false,
     "mutation_kind": null,
@@ -95,6 +99,7 @@
   {
     "template_id": "LL_DEBUG_01",
     "concept": "linked_list_traversal",
+    "language": "python",
     "question_type": "debug",
     "requires_mutation": true,
     "mutation_kind": "remove_ptr_advance",
@@ -114,8 +119,212 @@
     ]
   },
   {
+    "template_id": "C_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "c",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In C, suppose `{ptr}->{next_attr} != NULL` is mutated to `while ({ptr} != NULL)`. Predict how traversal output, final `{ptr}`, and empty-list (`head == NULL`) safety change.",
+    "followup_trace_prompt": "Trace the modified C loop on `[10] -> [20] -> NULL` and state every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "NULL"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} == NULL` instead of stopping on the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head == NULL`) runs safely without a NULL-dereference Segmentation fault."
+      }
+    ]
+  },
+  {
+    "template_id": "CPP_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "cpp",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In C++, suppose `{ptr}->{next_attr} != nullptr` is mutated to `while ({ptr} != nullptr)`. Predict how traversal output, final `{ptr}`, and empty-list (`head == nullptr`) safety change.",
+    "followup_trace_prompt": "Trace the modified C++ loop on `[10] -> [20] -> nullptr` and state every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "nullptr"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} == nullptr` instead of stopping on the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head == nullptr`) runs safely without a null-pointer Segmentation fault."
+      }
+    ]
+  },
+  {
+    "template_id": "JAVA_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "java",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In Java, suppose `while ({ptr}.{next_attr} != null)` is mutated to `while ({ptr} != null)`. Predict how traversal output, final `{ptr}`, and empty-list (`head == null`) behavior change.",
+    "followup_trace_prompt": "Trace the modified Java loop on `[10] -> [20] -> null` and state every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "null"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} == null` instead of stopping on the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head == null`) runs safely without throwing a `NullPointerException`."
+      }
+    ]
+  },
+  {
+    "template_id": "JS_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "javascript",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In JavaScript, suppose the loop condition on `{ptr}.{next_attr}` is mutated to `while ({ptr} !== null)`. Predict how traversal output, final `{ptr}`, and empty-list (`head === null`) behavior change.",
+    "followup_trace_prompt": "Trace the modified JavaScript loop on `[10] -> [20] -> null` and state every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "null"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} === null` instead of stopping on the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head = null`) runs safely without throwing a `TypeError`."
+      }
+    ]
+  },
+  {
+    "template_id": "TS_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "typescript",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In TypeScript, suppose the loop condition on `{ptr}.{next_attr}` is mutated to `while ({ptr} !== null)`. Predict how traversal output, final `{ptr}`, and empty-list (`head = null`) behavior change.",
+    "followup_trace_prompt": "Trace the modified TypeScript loop on `[10] -> [20] -> null` and state every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "null"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} === null` instead of stopping on the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head = null`) runs safely without throwing a runtime `TypeError`."
+      }
+    ]
+  },
+  {
+    "template_id": "RUST_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "rust",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In Rust, inspect how the `while let Some(...)` condition on `{ptr}` was mutated. Predict which nodes are visited, what `{ptr}` holds on exit, and how `Option::None` behaves.",
+    "followup_trace_prompt": "Trace the modified Rust loop on `Some(10) -> Some(20) -> None` and state every value printed and the final state of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "None"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Explains which nodes (including or excluding the head/tail node) are visited under the mutated `Some(...)` binding."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits when the `Option` evaluates to `None`."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`None`) exits safely without a panic."
+      }
+    ]
+  },
+  {
+    "template_id": "GO_LL_PREDICT_01",
+    "concept": "linked_list_traversal",
+    "language": "go",
+    "question_type": "predict",
+    "requires_mutation": true,
+    "mutation_kind": "cst_ptr_condition",
+    "required_bindings": ["ptr", "next_attr"],
+    "prompt_template": "In Go, suppose `for {ptr}.{next_attr} != nil` is mutated to `for {ptr} != nil`. Predict how traversal output, final `{ptr}`, and empty-list (`head == nil`) behavior change.",
+    "followup_trace_prompt": "Trace the modified Go loop on `[10] -> [20] -> nil` and state every value printed and the final value of `{ptr}`.",
+    "visual_trace": {
+      "type": "LINKED_LIST",
+      "nodes": ["10", "20", "nil"]
+    },
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "The final node's data is printed instead of being skipped."
+      },
+      {
+        "id": "INV_2",
+        "description": "The loop exits with `{ptr} == nil` instead of stopping on the tail node."
+      },
+      {
+        "id": "INV_3",
+        "description": "An empty list (`head == nil`) runs safely without a nil-pointer dereference panic."
+      }
+    ]
+  },
+  {
     "template_id": "LOOP_PREDICT_01",
     "concept": "loops",
+    "language": "python",
     "question_type": "predict",
     "requires_mutation": true,
     "mutation_kind": "range_len_minus_one_to_len",
@@ -137,6 +346,7 @@
   {
     "template_id": "LOOP_EXPLAIN_01",
     "concept": "loops",
+    "language": null,
     "question_type": "explain",
     "requires_mutation": false,
     "mutation_kind": null,
@@ -158,6 +368,7 @@
   {
     "template_id": "FUNC_PREDICT_01",
     "concept": "functions",
+    "language": null,
     "question_type": "predict",
     "requires_mutation": false,
     "mutation_kind": null,
@@ -168,7 +379,7 @@
     "rubric_invariants": [
       {
         "id": "INV_1",
-        "description": "Omitting `return` causes `{func_name}` to implicitly return `None`."
+        "description": "Omitting `return` causes `{func_name}` to implicitly return `None`/nothing or void."
       },
       {
         "id": "INV_2",
@@ -179,6 +390,7 @@
   {
     "template_id": "FUNC_EXPLAIN_01",
     "concept": "functions",
+    "language": null,
     "question_type": "explain",
     "requires_mutation": false,
     "mutation_kind": null,

@@ -62,6 +62,7 @@ class AnswerResponse(BaseModel):
     human_review_required: bool
     updated_uncertainty: float
     rationale: str
+    checking_trace: list[str] = Field(default_factory=list)
     next_question: QuestionPayloadResponse | None = None
     assessment_completed: bool
 

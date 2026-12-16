@@ -140,7 +140,7 @@ def start_assessment(assessment_id: int) -> QuestionPayloadResponse:
 
         submission_id = int(assessment_row["submission_id"])
         sub_row = conn.execute(
-            "SELECT source_code FROM submissions WHERE id = ?",
+            "SELECT source_code, language FROM submissions WHERE id = ?",
             (submission_id,),
         ).fetchone()
         if sub_row is None:
@@ -158,6 +158,7 @@ def start_assessment(assessment_id: int) -> QuestionPayloadResponse:
             concept_states=concept_states,
             evidence_by_concept=evidence_by_concept,
             used_template_ids=used_template_ids,
+            language=str(sub_row["language"]),
         )
         if decision["should_stop"] or decision["question"] is None:
             conn.execute(
@@ -228,7 +229,7 @@ def answer_assessment(assessment_id: int, payload: AnswerRequest) -> AnswerRespo
 
         submission_id = int(assessment_row["submission_id"])
         sub_row = conn.execute(
-            "SELECT source_code FROM submissions WHERE id = ?",
+            "SELECT source_code, language FROM submissions WHERE id = ?",
             (submission_id,),
         ).fetchone()
         if sub_row is None:
@@ -246,6 +247,7 @@ def answer_assessment(assessment_id: int, payload: AnswerRequest) -> AnswerRespo
         question_payload = {
             "template_id": event_row["template_id"],
             "concept": event_row["concept"],
+            "language": str(sub_row["language"]),
             "question_type": event_row["question_type"],
             "probe_mode": event_row["probe_mode"],
             "prompt": event_row["question"],
@@ -308,6 +310,7 @@ def answer_assessment(assessment_id: int, payload: AnswerRequest) -> AnswerRespo
             last_probe=question_payload,
             active_concept=active_concept,
             turn_index=turn_index,
+            language=str(sub_row["language"]),
         )
 
         next_question: QuestionPayloadResponse | None = None
@@ -352,6 +355,7 @@ def answer_assessment(assessment_id: int, payload: AnswerRequest) -> AnswerRespo
         human_review_required=bool(eval_result["human_review_required"]),
         updated_uncertainty=float(eval_result["updated_uncertainty"]),
         rationale=eval_result["rationale"],
+        checking_trace=eval_result.get("checking_trace", []),
         next_question=next_question,
         assessment_completed=assessment_completed,
     )

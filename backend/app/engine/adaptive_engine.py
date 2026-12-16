@@ -69,12 +69,14 @@ class AdaptiveEngine:
         source_code: str,
         max_turns: int = MAX_SESSION_TURNS,
         max_questions_per_concept: int = MAX_QUESTIONS_PER_CONCEPT,
+        language: str = "python",
     ) -> None:
         self.source_code = source_code
+        self.language = language.strip().lower()
         self.max_turns = max_turns
         self.max_questions_per_concept = max_questions_per_concept
 
-        evidence_report = extract_code_evidence(source_code)
+        evidence_report = extract_code_evidence(source_code, language=self.language)
         if evidence_report["status"] != "ok":
             raise ValueError(f"Cannot initialize session: {evidence_report['message']}")
 
@@ -112,16 +114,18 @@ class AdaptiveEngine:
         evidence_by_concept: dict[str, list[dict[str, Any]]] | None = None,
         max_turns: int = MAX_SESSION_TURNS,
         max_questions_per_concept: int = MAX_QUESTIONS_PER_CONCEPT,
+        language: str = "python",
     ) -> "AdaptiveEngine":
         """Rehydrate an AdaptiveEngine from persisted database state."""
         instance = cls.__new__(cls)
         instance.source_code = source_code
+        instance.language = language.strip().lower()
         instance.max_turns = max_turns
         instance.max_questions_per_concept = max_questions_per_concept
         if evidence_by_concept is not None:
             instance.evidence_by_concept = evidence_by_concept
         else:
-            report = extract_code_evidence(source_code)
+            report = extract_code_evidence(source_code, language=instance.language)
             instance.evidence_by_concept = report["evidence"] if report["status"] == "ok" else {}
         instance.concept_states = concept_states
         instance.turn_index = turn_index
@@ -156,7 +160,9 @@ class AdaptiveEngine:
         candidate_templates = [
             tmpl
             for tmpl in _load_templates()
-            if tmpl["concept"] == concept_id and tmpl["template_id"] not in used
+            if tmpl["concept"] == concept_id
+            and tmpl["template_id"] not in used
+            and (tmpl.get("language", "python") is None or tmpl.get("language", "python") == self.language)
         ]
         evidence_items = self.evidence_by_concept.get(concept_id, [])
 
@@ -168,6 +174,7 @@ class AdaptiveEngine:
                         evidence_item=item,
                         template_id=tmpl["template_id"],
                         previous_template_ids=self.used_template_ids,
+                        language=self.language,
                     )
                 except ValueError:
                     continue
@@ -328,6 +335,7 @@ def select_next_probe(
     last_probe: dict[str, Any] | None = None,
     active_concept: str | None = None,
     turn_index: int = 0,
+    language: str = "python",
 ) -> tuple[dict[str, Any], AdaptiveEngine]:
     """Select the next probe from persisted state and return `(decision, updated_engine)`."""
     engine = AdaptiveEngine.from_state(
@@ -338,6 +346,7 @@ def select_next_probe(
         last_probe=last_probe,
         active_concept=active_concept,
         turn_index=turn_index,
+        language=language,
     )
     decision = engine.select_next_question()
     return decision, engine

@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, status
 
 from app.analyzers.concept_detector import extract_code_evidence
-from app.analyzers.python_parser import analyze_python_code
+from app.analyzers.multilang_analyzer import SUPPORTED_LANGUAGES, analyze_source_code
 from app.engine.adaptive_engine import AdaptiveEngine
 from app.models.database import get_connection, utc_now_iso
 from app.models.schemas import (
@@ -31,13 +31,17 @@ def _evidence_type_for_concept(concept: str) -> str:
     status_code=status.HTTP_201_CREATED,
 )
 def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
-    if payload.language.strip().lower() != "python":
+    lang = payload.language.strip().lower()
+    if lang not in SUPPORTED_LANGUAGES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only 'python' submissions are supported.",
+            detail=(
+                f"Unsupported language '{payload.language}'. "
+                f"Supported languages: {', '.join(SUPPORTED_LANGUAGES)}."
+            ),
         )
 
-    analysis = analyze_python_code(payload.source_code)
+    analysis = analyze_source_code(payload.source_code, language=lang)
     if analysis["status"] != "ok":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -55,14 +59,14 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
             INSERT INTO submissions (student_ref, language, source_code, created_at)
             VALUES (?, ?, ?, ?)
             """,
-            (payload.student_ref, "python", payload.source_code, created_at),
+            (payload.student_ref, lang, payload.source_code, created_at),
         )
         submission_id = int(cursor.lastrowid)
 
     return SubmissionResponse(
         id=submission_id,
         student_ref=payload.student_ref,
-        language="python",
+        language=lang,
         source_code=payload.source_code,
         created_at=created_at,
     )
@@ -108,7 +112,8 @@ def analyze_submission(submission_id: int) -> AnalyzeSubmissionResponse:
             )
 
         source_code = sub_row["source_code"]
-        report = extract_code_evidence(source_code)
+        lang = str(sub_row["language"]).strip().lower()
+        report = extract_code_evidence(source_code, language=lang)
         if report["status"] != "ok":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -160,7 +165,7 @@ def analyze_submission(submission_id: int) -> AnalyzeSubmissionResponse:
                     )
                 )
 
-        engine = AdaptiveEngine(source_code)
+        engine = AdaptiveEngine(source_code, language=lang)
         concept_states_payload: dict[str, Any] = {
             cid: {
                 "concept_id": state.concept_id,

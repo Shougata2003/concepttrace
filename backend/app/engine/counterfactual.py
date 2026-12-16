@@ -1,10 +1,16 @@
 import ast
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final
 
-from app.analyzers.python_parser import analyze_python_code
+from app.analyzers.multilang_analyzer import (
+    _TRAVERSAL_LOOP_TYPES,
+    _find_loop_condition_and_body,
+    analyze_source_code,
+    get_ts_parser,
+)
 from app.core.security import safe_ast_parse, safe_ast_unparse
 
 TEMPLATES_PATH: Final[Path] = (
@@ -202,6 +208,7 @@ def _normalize_evidence_item(evidence_item: dict[str, Any]) -> dict[str, Any]:
     metadata_raw = evidence_item.get("metadata")
     metadata: dict[str, Any] = dict(metadata_raw) if isinstance(metadata_raw, dict) else {}
     for key in (
+        "language",
         "pointer_variable",
         "ptr",
         "next_attribute",
@@ -235,6 +242,7 @@ def _normalize_evidence_item(evidence_item: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "concept": concept,
+        "language": str(metadata.get("language") or "").strip().lower() or None,
         "start_line": start_line,
         "end_line": end_line,
         "snippet": snippet,
@@ -273,6 +281,7 @@ def _extract_bindings(metadata: dict[str, Any], required_bindings: list[str]) ->
 
 def _select_template(
     concept: str,
+    language: str,
     template_id: str | None,
     previous_ids: set[str],
 ) -> dict[str, Any]:
@@ -290,24 +299,34 @@ def _select_template(
                 f"Template '{template_id}' is for concept '{template['concept']}', "
                 f"not '{concept}'."
             )
+        tmpl_lang = template.get("language", "python")
+        if tmpl_lang is not None and tmpl_lang != language:
+            raise ValueError(
+                f"Template '{template_id}' targets language '{tmpl_lang}', not '{language}'."
+            )
         return template
 
     for candidate in _load_templates():
-        if candidate["concept"] == concept and candidate["template_id"] not in previous_ids:
+        tmpl_lang = candidate.get("language", "python")
+        if (
+            candidate["concept"] == concept
+            and candidate["template_id"] not in previous_ids
+            and (tmpl_lang is None or tmpl_lang == language)
+        ):
             return candidate
 
     raise ValueError(
-        f"No unused question templates remain for concept '{concept}'."
+        f"No unused question templates remain for concept '{concept}' in '{language}'."
     )
 
 
-def _apply_ast_mutation(
+def _apply_python_ast_mutation(
     source_code: str,
     mutation_kind: str,
     bindings: dict[str, str],
     target_line: int,
 ) -> str:
-    """Apply a deterministic AST NodeTransformer mutation and verify the result parses."""
+    """Apply a deterministic Python AST NodeTransformer mutation and verify the result parses."""
     tree = safe_ast_parse(source_code)
 
     if mutation_kind == "while_ptr_next_to_ptr":
@@ -346,18 +365,115 @@ def _apply_ast_mutation(
     return mutated_code
 
 
+def _build_cst_replacement_condition(
+    language: str,
+    cond_text: str,
+    ptr: str,
+    next_attr: str,
+) -> str:
+    """Build deterministic condition text for a non-Python CST loop counterfactual."""
+    wrapped_parens = cond_text.startswith("(") and cond_text.endswith(")")
+    if language == "c":
+        expr = f"{ptr} != NULL"
+        return f"({expr})" if wrapped_parens else expr
+    if language == "cpp":
+        expr = f"{ptr} != nullptr"
+        return f"({expr})" if wrapped_parens else expr
+    if language == "java":
+        expr = f"{ptr} != null"
+        return f"({expr})" if wrapped_parens else expr
+    if language in {"javascript", "typescript"}:
+        expr = f"{ptr} !== null"
+        return f"({expr})" if wrapped_parens else expr
+    if language == "go":
+        return f"{ptr} != nil"
+    if language == "rust":
+        attr_suffix = re.compile(rf"\b{re.escape(ptr)}\.{re.escape(next_attr)}\b")
+        if attr_suffix.search(cond_text):
+            return attr_suffix.sub(ptr, cond_text, count=1)
+        let_match = re.match(
+            r"^(let\s+Some\(\s*(?:mut\s+|ref\s+(?:mut\s+)?)?[A-Za-z_]\w*\s*\)\s*=\s*)(.+)$",
+            cond_text,
+        )
+        if let_match:
+            return f"{let_match.group(1)}{ptr}.and_then(|n| n.{next_attr})"
+        raise ValueError("Unsupported Rust traversal condition for counterfactual mutation.")
+    raise ValueError(f"Unsupported language for CST mutation: '{language}'.")
+
+
+def _apply_cst_mutation(
+    source_code: str,
+    language: str,
+    bindings: dict[str, str],
+    target_line: int,
+) -> str:
+    """Mutate the exact CST condition span at `target_line` and verify zero syntax errors."""
+    parser = get_ts_parser(language)
+    source_bytes = source_code.encode("utf-8")
+    tree = parser.parse(source_bytes)
+    if tree.root_node.has_error:
+        raise ValueError(f"Cannot mutate {language} source containing syntax errors.")
+
+    loop_types = _TRAVERSAL_LOOP_TYPES.get(language, frozenset())
+    target_node = None
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in loop_types and (int(node.start_point[0]) + 1) == target_line:
+            target_node = node
+            break
+        for child in reversed(node.children):
+            stack.append(child)
+
+    if target_node is None:
+        raise ValueError(f"No {language} traversal loop found at line {target_line}.")
+
+    cond_node, _ = _find_loop_condition_and_body(target_node)
+    if cond_node is None or not cond_node.text:
+        raise ValueError(f"Loop at line {target_line} has no mutable condition node.")
+
+    cond_text = cond_node.text.decode("utf-8", errors="replace").strip()
+    replacement = _build_cst_replacement_condition(
+        language=language,
+        cond_text=cond_text,
+        ptr=bindings["ptr"],
+        next_attr=bindings["next_attr"],
+    )
+
+    mutated_bytes = (
+        source_bytes[: cond_node.start_byte]
+        + replacement.encode("utf-8")
+        + source_bytes[cond_node.end_byte :]
+    )
+    re_tree = parser.parse(mutated_bytes)
+    if re_tree.root_node.has_error:
+        raise ValueError(f"Mutated {language} source failed Tree-sitter syntax verification.")
+
+    return mutated_bytes.decode("utf-8")
+
+
 def generate_grounded_question(
     source_code: str,
     evidence_item: dict[str, Any],
     template_id: str | None = None,
     previous_template_ids: list[str] | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a deterministic, AST-grounded probe question from validated evidence."""
-    analysis = analyze_python_code(source_code)
+    """Generate a deterministic, AST/CST-grounded probe question from validated evidence."""
+    normalized = _normalize_evidence_item(evidence_item)
+
+    resolved_lang = (language or normalized.get("language") or "").strip().lower()
+    if not resolved_lang and template_id is not None:
+        tmpl_match = _get_template_map().get(template_id)
+        if tmpl_match and tmpl_match.get("language"):
+            resolved_lang = str(tmpl_match["language"]).lower()
+    if not resolved_lang:
+        resolved_lang = "python"
+
+    analysis = analyze_source_code(source_code, language=resolved_lang)
     if analysis["status"] != "ok" or analysis["tree"] is None:
         raise ValueError(f"Cannot generate question for invalid source: {analysis['message']}")
 
-    normalized = _normalize_evidence_item(evidence_item)
     lines: list[str] = analysis["lines"]
     start_line: int = normalized["start_line"]
     end_line: int = normalized["end_line"]
@@ -367,7 +483,12 @@ def generate_grounded_question(
         )
 
     previous_ids = set(previous_template_ids or [])
-    template = _select_template(normalized["concept"], template_id, previous_ids)
+    template = _select_template(
+        concept=normalized["concept"],
+        language=resolved_lang,
+        template_id=template_id,
+        previous_ids=previous_ids,
+    )
     bindings = _extract_bindings(normalized["metadata"], template["required_bindings"])
 
     mutated_code: str | None = None
@@ -375,12 +496,20 @@ def generate_grounded_question(
         mutation_kind = template.get("mutation_kind")
         if not isinstance(mutation_kind, str):
             raise ValueError(f"Template '{template['template_id']}' is missing mutation_kind.")
-        mutated_code = _apply_ast_mutation(
-            source_code=source_code,
-            mutation_kind=mutation_kind,
-            bindings=bindings,
-            target_line=start_line,
-        )
+        if resolved_lang == "python":
+            mutated_code = _apply_python_ast_mutation(
+                source_code=source_code,
+                mutation_kind=mutation_kind,
+                bindings=bindings,
+                target_line=start_line,
+            )
+        else:
+            mutated_code = _apply_cst_mutation(
+                source_code=source_code,
+                language=resolved_lang,
+                bindings=bindings,
+                target_line=start_line,
+            )
 
     prompt = template["prompt_template"].format(**bindings)
     followup_raw = template.get("followup_trace_prompt")
@@ -397,6 +526,7 @@ def generate_grounded_question(
     return {
         "template_id": template["template_id"],
         "concept": normalized["concept"],
+        "language": resolved_lang,
         "question_type": template["question_type"],
         "prompt": prompt,
         "followup_trace_prompt": followup_trace_prompt,

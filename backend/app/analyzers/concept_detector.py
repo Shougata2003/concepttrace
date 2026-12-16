@@ -126,8 +126,14 @@ def _match_linked_list_traversal(
     }
 
 
-def extract_code_evidence(source_code: str) -> dict[str, Any]:
-    """Extract AST-backed evidence for enabled concepts in Python source code."""
+def extract_code_evidence(source_code: str, language: str = "python") -> dict[str, Any]:
+    """Extract AST/CST-backed evidence for enabled concepts in Python or supported Tree-sitter languages."""
+    lang = language.strip().lower()
+    if lang != "python":
+        from app.analyzers.multilang_analyzer import extract_multilang_evidence
+
+        return extract_multilang_evidence(source_code, language=lang)
+
     analysis = analyze_python_code(source_code)
     if analysis["status"] != "ok" or analysis["tree"] is None:
         return {
@@ -198,6 +204,6 @@ def extract_code_evidence(source_code: str) -> dict[str, Any]:
     }
 
 
-def detect_concepts(source_code: str) -> list[str]:
-    """Return enabled concept IDs supported by static AST evidence."""
-    return extract_code_evidence(source_code)["concepts"]
+def detect_concepts(source_code: str, language: str = "python") -> list[str]:
+    """Return enabled concept IDs supported by static AST/CST evidence."""
+    return extract_code_evidence(source_code, language=language)["concepts"]

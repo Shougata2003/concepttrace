@@ -68,20 +68,21 @@ def _detect_false_causal_claim(
             )
             return reason, right_answer
 
-    if template_id == "LL_PREDICT_01":
+    if template_id.endswith("LL_PREDICT_01"):
         if "infinite loop" in lowered and not re.search(r"\b(no|not|never|avoid)\b.{0,15}\binfinite loop\b", lowered):
             right_answer = "last node" in lowered or "final node" in lowered
             return (
-                "Incorrectly claims `while ptr is not None:` causes an infinite loop even though pointer still advances.",
+                "Incorrectly claims the modified traversal causes an infinite loop even though the pointer still advances.",
                 right_answer,
             )
-        if "attributeerror" in lowered and not re.search(
-            r"\b(without|no|not|never|avoids?|prevents?|safe)\b.{0,25}\battributeerror\b",
+        error_re = r"\b(attributeerror|nullpointerexception|segmentation\s+fault|segfault|panic|typeerror)\b"
+        if re.search(error_re, lowered) and not re.search(
+            rf"\b(without|no|not|never|avoids?|prevents?|safe)\b.{{0,30}}{error_re}",
             lowered,
         ):
             right_answer = "last node" in lowered or "final node" in lowered
             return (
-                "Incorrectly claims `while ptr is not None:` raises an AttributeError on an empty list.",
+                "Incorrectly claims the null-safe traversal raises a null/pointer runtime crash on an empty list.",
                 right_answer,
             )
 
@@ -100,23 +101,30 @@ def _matches_invariant(
     ptr = bindings.get("ptr", "temp").lower()
     next_attr = bindings.get("next_attr", "next").lower()
 
-    if template_id == "LL_PREDICT_01":
+    if template_id.endswith("LL_PREDICT_01"):
+        null_terms = r"(?:none|null|nullptr|nil|option::none)"
+        crash_terms = (
+            r"(?:error|attributeerror|nullpointerexception|npe|"
+            r"segmentation\s+fault|segfault|panic|typeerror|crash|dereference)"
+        )
         if inv_id == "INV_1":
             return bool(
-                re.search(r"\b(last|final|tail|second|every|all)\s+(node|element|value|item)s?\b", lowered)
+                re.search(r"\b(last|final|tail|second|every|all|head)\s+(node|element|value|item)s?\b", lowered)
                 or ("20" in lowered and ("10" in lowered or "print" in lowered))
                 or ("not skipped" in lowered or "instead of skipping" in lowered)
             )
         if inv_id == "INV_2":
             return bool(
-                re.search(rf"\b{re.escape(ptr)}\b.{{0,25}}\b(none|null)\b", lowered)
-                or re.search(r"\b(exits?|ends?|stops?|terminates?)\b.{0,25}\b(none|null)\b", lowered)
-                or re.search(r"\bfinal\s+value\b.{0,20}\b(none|null)\b", lowered)
+                re.search(rf"\b{re.escape(ptr)}\b.{{0,25}}\b{null_terms}\b", lowered)
+                or re.search(rf"\b(exits?|ends?|stops?|terminates?|becomes?|reaches?)\b.{{0,25}}\b{null_terms}\b", lowered)
+                or re.search(rf"\bfinal\s+(?:value|state)\b.{{0,20}}\b{null_terms}\b", lowered)
             )
         if inv_id == "INV_3":
-            mentions_empty = bool(re.search(r"\b(empty|head\s*=\s*none|empty\s+list)\b", lowered))
+            mentions_empty = bool(
+                re.search(rf"\b(empty|head\s*=+\s*{null_terms}|empty\s+list|{null_terms}\s+list)\b", lowered)
+            )
             mentions_safe = bool(
-                re.search(r"\b(safe|safely|without\s+(an\s+)?(error|attributeerror|crash)|no\s+(error|attributeerror|crash))\b", lowered)
+                re.search(rf"\b(safe|safely|without\s+(?:an?\s+)?{crash_terms}|no\s+{crash_terms})\b", lowered)
             )
             return mentions_empty and mentions_safe
 
