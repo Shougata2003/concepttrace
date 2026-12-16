@@ -81,6 +81,7 @@ export default function App() {
   const [benchmarkData, setBenchmarkData] = useState(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState(null);
+  const [authTabRequest, setAuthTabRequest] = useState({ mode: "signin", seq: 0 });
 
   useEffect(() => {
     let active = true;
@@ -393,6 +394,14 @@ export default function App() {
 
   const isEntered = Boolean(session?.user);
 
+  const handleNavigateToAuth = useCallback((targetMode) => {
+    setAuthTabRequest((prev) => ({ mode: targetMode, seq: prev.seq + 1 }));
+    const authEl = document.getElementById("auth-panel");
+    if (authEl) {
+      authEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, []);
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -402,16 +411,55 @@ export default function App() {
           </div>
           <div>
             <h1 className="brand-title">ConceptTrace</h1>
-            <p className="brand-subtitle">
-              Code Diagnostics · Visual Execution Simulator · Logic Lab
-            </p>
+            {isEntered && (
+              <p className="brand-subtitle">
+                Code Diagnostics · Visual Execution Simulator · Logic Lab
+              </p>
+            )}
           </div>
         </div>
+
+        {!isEntered && (
+          <nav className="landing-nav" aria-label="Page sections">
+            <a href="#what" className="landing-nav-link">
+              What
+            </a>
+            <a href="#why" className="landing-nav-link">
+              Why
+            </a>
+            <a href="#how-it-works" className="landing-nav-link">
+              How It Works
+            </a>
+            <a href="#functions" className="landing-nav-link">
+              Functions
+            </a>
+            <a href="#languages" className="landing-nav-link">
+              Languages
+            </a>
+          </nav>
+        )}
 
         <div className="topbar-actions">
           <StatusBadge status={healthStatus} />
 
-          {isEntered && (
+          {!isEntered ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => handleNavigateToAuth("signin")}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-pill"
+                onClick={() => handleNavigateToAuth("signup")}
+              >
+                Create Free Account →
+              </button>
+            </>
+          ) : (
             <>
               <button type="button" className="btn btn-primary" onClick={handleOpenBenchmark}>
                 Benchmark
@@ -449,6 +497,8 @@ export default function App() {
       {!isEntered ? (
         <main className="main-container">
           <EntryAuthPage
+            authTabRequest={authTabRequest}
+            onRequestAuthTab={handleNavigateToAuth}
             onAuthenticated={handleAuthenticated}
             onGuestEntry={handleGuestEntry}
           />
