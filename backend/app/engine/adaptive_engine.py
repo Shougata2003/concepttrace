@@ -47,6 +47,20 @@ def _compute_relevance(evidence_items: list[dict[str, Any]]) -> float:
     return round(min(1.0, max(0.0, max_conf + count_bonus)), 4)
 
 
+def apply_evaluation_to_state(
+    state: ConceptState,
+    eval_result: dict[str, Any],
+    max_questions_per_concept: int = MAX_QUESTIONS_PER_CONCEPT,
+) -> ConceptState:
+    """Update a ConceptState in place from an evaluation result."""
+    state.uncertainty = float(eval_result["updated_uncertainty"])
+    if state.question_count >= max_questions_per_concept:
+        state.status = "RESOLVED"
+    else:
+        state.status = str(eval_result["concept_status"])
+    return state
+
+
 class AdaptiveEngine:
     """Deterministic Python assessment controller for ConceptTrace."""
 
@@ -85,6 +99,37 @@ class AdaptiveEngine:
         self.active_concept: str | None = None
         self.last_probe: dict[str, Any] | None = None
         self.history: list[dict[str, Any]] = []
+
+    @classmethod
+    def from_state(
+        cls,
+        source_code: str,
+        concept_states: dict[str, ConceptState],
+        used_template_ids: list[str] | None = None,
+        last_probe: dict[str, Any] | None = None,
+        active_concept: str | None = None,
+        turn_index: int = 0,
+        evidence_by_concept: dict[str, list[dict[str, Any]]] | None = None,
+        max_turns: int = MAX_SESSION_TURNS,
+        max_questions_per_concept: int = MAX_QUESTIONS_PER_CONCEPT,
+    ) -> "AdaptiveEngine":
+        """Rehydrate an AdaptiveEngine from persisted database state."""
+        instance = cls.__new__(cls)
+        instance.source_code = source_code
+        instance.max_turns = max_turns
+        instance.max_questions_per_concept = max_questions_per_concept
+        if evidence_by_concept is not None:
+            instance.evidence_by_concept = evidence_by_concept
+        else:
+            report = extract_code_evidence(source_code)
+            instance.evidence_by_concept = report["evidence"] if report["status"] == "ok" else {}
+        instance.concept_states = concept_states
+        instance.turn_index = turn_index
+        instance.used_template_ids = list(used_template_ids or [])
+        instance.active_concept = active_concept
+        instance.last_probe = last_probe
+        instance.history = []
+        return instance
 
     def _build_followup_question(self, concept_id: str) -> dict[str, Any] | None:
         """Build a concrete execution trace follow-up for the active concept."""
@@ -238,11 +283,11 @@ class AdaptiveEngine:
         )
 
         state = self.concept_states[self.active_concept]
-        state.uncertainty = eval_result["updated_uncertainty"]
-        if state.question_count >= self.max_questions_per_concept:
-            state.status = "RESOLVED"
-        else:
-            state.status = eval_result["concept_status"]
+        apply_evaluation_to_state(
+            state=state,
+            eval_result=eval_result,
+            max_questions_per_concept=self.max_questions_per_concept,
+        )
 
         rubric_results = [
             {"id": inv_id, "status": "SATISFIED"}
@@ -269,3 +314,30 @@ class AdaptiveEngine:
         )
 
         return eval_result
+
+    def select_next_probe(self) -> dict[str, Any]:
+        """Alias for `select_next_question`."""
+        return self.select_next_question()
+
+
+def select_next_probe(
+    source_code: str,
+    concept_states: dict[str, ConceptState],
+    evidence_by_concept: dict[str, list[dict[str, Any]]],
+    used_template_ids: list[str],
+    last_probe: dict[str, Any] | None = None,
+    active_concept: str | None = None,
+    turn_index: int = 0,
+) -> tuple[dict[str, Any], AdaptiveEngine]:
+    """Select the next probe from persisted state and return `(decision, updated_engine)`."""
+    engine = AdaptiveEngine.from_state(
+        source_code=source_code,
+        concept_states=concept_states,
+        evidence_by_concept=evidence_by_concept,
+        used_template_ids=used_template_ids,
+        last_probe=last_probe,
+        active_concept=active_concept,
+        turn_index=turn_index,
+    )
+    decision = engine.select_next_question()
+    return decision, engine

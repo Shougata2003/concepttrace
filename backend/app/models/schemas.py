@@ -1,0 +1,92 @@
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class SubmissionCreateRequest(BaseModel):
+    student_ref: str = Field(min_length=1, max_length=128)
+    language: str = Field(default="python")
+    source_code: str
+
+
+class SubmissionResponse(BaseModel):
+    id: int
+    student_ref: str
+    language: str
+    source_code: str
+    created_at: str
+
+
+class EvidenceItemResponse(BaseModel):
+    id: int
+    submission_id: int
+    concept: str
+    evidence_type: str
+    start_line: int
+    end_line: int
+    snippet: str
+    detector_confidence: float
+    metadata: dict[str, Any]
+
+
+class AnalyzeSubmissionResponse(BaseModel):
+    submission_id: int
+    assessment_id: int
+    detected_concepts: list[str]
+    evidence: list[EvidenceItemResponse]
+
+
+class QuestionPayloadResponse(BaseModel):
+    event_id: int
+    question_number: int
+    concept: str
+    template_id: str
+    question: str
+    question_type: str
+    probe_mode: str
+    original_code: str
+    mutated_code: str | None = None
+    visual_trace: dict[str, Any] | None = None
+
+
+class AnswerRequest(BaseModel):
+    event_id: int
+    answer: str
+
+
+class AnswerResponse(BaseModel):
+    event_id: int
+    assessment_id: int
+    evaluation_status: str
+    evaluator_confidence: float
+    human_review_required: bool
+    updated_uncertainty: float
+    rationale: str
+    next_question: QuestionPayloadResponse | None = None
+    assessment_completed: bool
+
+
+class EducatorReviewRequest(BaseModel):
+    educator_review_status: Literal["CONFIRMED", "OVERRIDDEN"]
+
+
+class EducatorReviewResponse(BaseModel):
+    event_id: int
+    educator_review_status: Literal["CONFIRMED", "OVERRIDDEN"]
+
+
+class ReportResponse(BaseModel):
+    assessment_id: int
+    submission_id: int
+    status: str
+    summary: str
+    human_review_required: bool
+    concept_outcomes: list[dict[str, Any]]
+    events: list[dict[str, Any]]
+    evidence_graph: dict[str, Any]
+
+
+class BenchmarkResponse(BaseModel):
+    methodology_note: str
+    metrics: dict[str, Any]
+    cases: list[dict[str, Any]]

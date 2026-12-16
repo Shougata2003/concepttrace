@@ -88,3 +88,6 @@ def evaluate_response(
         "rationale": rubric.rationale,
         "rubric_output": rubric.model_dump(),
     }
+
+
+evaluate_student_answer = evaluate_response
