@@ -1,4 +1,7 @@
-from fastapi import APIRouter, HTTPException, status
+import hmac
+import os
+
+from fastapi import APIRouter, Header, HTTPException, status
 
 from app.models.database import get_connection
 from app.models.schemas import (
@@ -31,7 +34,16 @@ def get_report(assessment_id: int) -> ReportResponse:
 def update_event_review(
     event_id: int,
     payload: EducatorReviewRequest,
+    x_educator_key: str | None = Header(default=None, alias="X-Educator-Key"),
 ) -> EducatorReviewResponse:
+    expected_key = os.environ.get("EDUCATOR_API_KEY", "").strip()
+    if expected_key:
+        if not x_educator_key or not hmac.compare_digest(x_educator_key, expected_key):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: invalid or missing X-Educator-Key header.",
+            )
+
     with get_connection() as conn:
         existing = conn.execute(
             "SELECT id FROM assessment_events WHERE id = ?",

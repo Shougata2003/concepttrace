@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from app.analyzers.python_parser import analyze_python_code
+from app.core.security import safe_ast_parse, safe_ast_unparse
 
 TEMPLATES_PATH: Final[Path] = (
     Path(__file__).resolve().parent.parent / "data" / "question_templates.json"
@@ -307,7 +308,7 @@ def _apply_ast_mutation(
     target_line: int,
 ) -> str:
     """Apply a deterministic AST NodeTransformer mutation and verify the result parses."""
-    tree = ast.parse(source_code)
+    tree = safe_ast_parse(source_code)
 
     if mutation_kind == "while_ptr_next_to_ptr":
         transformer: ast.NodeTransformer = WhilePointerConditionTransformer(
@@ -335,11 +336,10 @@ def _apply_ast_mutation(
             f"AST mutation '{mutation_kind}' could not be applied at line {target_line}."
         )
 
-    ast.fix_missing_locations(mutated_tree)
-    mutated_code = ast.unparse(mutated_tree)
+    mutated_code = safe_ast_unparse(mutated_tree)
 
     try:
-        ast.parse(mutated_code)
+        safe_ast_parse(mutated_code)
     except SyntaxError as exc:
         raise ValueError(f"Mutated AST failed syntax verification: {exc}") from exc
 

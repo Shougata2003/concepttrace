@@ -1,8 +1,8 @@
-import ast
 from typing import Any
 
 from app.core.security import (
     SubmissionValidationError,
+    safe_ast_parse,
     validate_ast_limits,
     validate_source_submission,
 )
@@ -29,7 +29,7 @@ def analyze_python_code(source_code: str) -> dict[str, Any]:
 
     try:
         lines = validate_source_submission(source_code)
-        tree = ast.parse(source_code)
+        tree = safe_ast_parse(source_code)
         validate_ast_limits(tree)
     except SubmissionValidationError as exc:
         return _error_result(status="validation_error", message=str(exc), lines=lines)
@@ -40,10 +40,10 @@ def analyze_python_code(source_code: str) -> dict[str, Any]:
             lines=lines,
             line=exc.lineno,
         )
-    except RecursionError:
+    except (RecursionError, MemoryError, ValueError) as exc:
         return _error_result(
             status="validation_error",
-            message="Source code nesting exceeds parser recursion limit.",
+            message="Source code nesting or structure exceeds parser safety limits.",
             lines=lines,
         )
 

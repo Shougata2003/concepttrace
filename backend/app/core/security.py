@@ -19,6 +19,9 @@ def validate_source_submission(source_code: str) -> list[str]:
     if not source_code.strip():
         raise SubmissionValidationError("Source code cannot be empty or whitespace-only.")
 
+    if "\x00" in source_code:
+        raise SubmissionValidationError("Source code cannot contain null bytes.")
+
     byte_size = len(source_code.encode("utf-8"))
     if byte_size > MAX_SOURCE_BYTES:
         raise SubmissionValidationError(
@@ -32,6 +35,27 @@ def validate_source_submission(source_code: str) -> list[str]:
         )
 
     return lines
+
+
+def safe_ast_parse(source_code: str) -> ast.Module:
+    """Parse Python source statically, converting parser resource errors to SubmissionValidationError."""
+    try:
+        return ast.parse(source_code)
+    except (RecursionError, MemoryError, ValueError) as exc:
+        raise SubmissionValidationError(
+            "Source code violates static AST parser safety limits."
+        ) from exc
+
+
+def safe_ast_unparse(tree: ast.AST) -> str:
+    """Fix locations and unparse an AST safely, converting resource errors to SubmissionValidationError."""
+    try:
+        ast.fix_missing_locations(tree)
+        return ast.unparse(tree)
+    except (RecursionError, MemoryError, ValueError) as exc:
+        raise SubmissionValidationError(
+            "AST unparsing violated static safety limits."
+        ) from exc
 
 
 def validate_ast_limits(tree: ast.AST) -> tuple[int, int]:
