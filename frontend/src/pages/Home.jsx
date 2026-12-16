@@ -1,4 +1,5 @@
 import CodeEditor from "../components/CodeEditor.jsx";
+import ExecutionSimulator from "../components/ExecutionSimulator.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
 
@@ -139,6 +140,10 @@ export default function Home({
   error,
   onSubmitAndAnalyze,
   onStartProbe,
+  simulation,
+  simLoading,
+  simError,
+  onRunSimulation,
 }) {
   const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
 
@@ -215,6 +220,15 @@ export default function Home({
                 {loading ? "Parsing AST..." : "Submit & Extract AST Evidence"}
               </button>
 
+              <button
+                type="button"
+                className="btn btn-amber"
+                disabled={simLoading || !sourceCode.trim()}
+                onClick={onRunSimulation}
+              >
+                {simLoading ? "Simulating..." : "Run & Visualize Process"}
+              </button>
+
               {analysis && (
                 <button
                   type="button"
@@ -287,6 +301,14 @@ export default function Home({
           )}
         </section>
       </div>
+
+      {simError && (
+        <div className="alert-box alert-error" role="alert">
+          <strong>Simulator Error:</strong> {simError}
+        </div>
+      )}
+
+      <ExecutionSimulator sourceCode={sourceCode} simulation={simulation} />
     </div>
   );
 }

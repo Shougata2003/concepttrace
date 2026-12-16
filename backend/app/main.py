@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.assessments import router as assessments_router
 from app.api.auth import router as auth_router
 from app.api.reports import router as reports_router
+from app.api.simulator import router as simulator_router
 from app.api.submissions import router as submissions_router
 from app.models.database import init_db
 
@@ -144,6 +145,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(submissions_router, prefix="/api")
 app.include_router(assessments_router, prefix="/api")
 app.include_router(reports_router, prefix="/api")
+app.include_router(simulator_router, prefix="/api")
 
 if FRONTEND_DIST.exists():
     dist_root = FRONTEND_DIST.resolve()

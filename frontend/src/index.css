@@ -666,3 +666,130 @@ textarea {
   border: 1px solid var(--border-subtle);
   font-size: 0.81rem;
 }
+
+.sim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+}
+
+.sim-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.sim-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.sim-chip-purple {
+  background: rgba(168, 85, 247, 0.16);
+  border-color: #a855f7;
+  color: #e9d5ff;
+}
+.sim-chip-amber {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+.sim-chip-red {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+.sim-chip-cyan {
+  background: rgba(6, 182, 212, 0.16);
+  border-color: #06b6d4;
+  color: #a5f3fc;
+}
+.sim-chip-emerald {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10b981;
+  color: #a7f3d0;
+}
+.sim-chip-blue {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: #3b82f6;
+  color: #bfdbfe;
+}
+.sim-chip-green {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: #22c55e;
+  color: #bbf7d0;
+}
+.sim-chip-pink {
+  background: rgba(236, 72, 153, 0.16);
+  border-color: #ec4899;
+  color: #fbcfe8;
+}
+
+.sim-line-visited {
+  background: rgba(148, 163, 184, 0.08);
+  border-left: 3px solid #475569;
+}
+
+.sim-line-active-purple {
+  background: rgba(168, 85, 247, 0.22);
+  border-left: 4px solid #a855f7;
+}
+.sim-line-active-amber {
+  background: rgba(245, 158, 11, 0.22);
+  border-left: 4px solid #f59e0b;
+}
+.sim-line-active-red {
+  background: rgba(239, 68, 68, 0.22);
+  border-left: 4px solid #ef4444;
+}
+.sim-line-active-cyan {
+  background: rgba(6, 182, 212, 0.22);
+  border-left: 4px solid #06b6d4;
+}
+.sim-line-active-emerald {
+  background: rgba(16, 185, 129, 0.22);
+  border-left: 4px solid #10b981;
+}
+.sim-line-active-blue {
+  background: rgba(59, 130, 246, 0.22);
+  border-left: 4px solid #3b82f6;
+}
+.sim-line-active-green {
+  background: rgba(34, 197, 94, 0.22);
+  border-left: 4px solid #22c55e;
+}
+.sim-line-active-pink {
+  background: rgba(236, 72, 153, 0.22);
+  border-left: 4px solid #ec4899;
+}
+
+.stdout-terminal {
+  margin: 0;
+  padding: 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #050811;
+  color: #86efac;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  min-height: 78px;
+  white-space: pre-wrap;
+}
+
+.var-changed {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  font-weight: 700;
+}

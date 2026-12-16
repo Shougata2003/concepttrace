@@ -147,3 +147,10 @@ export function getCurrentUser(token) {
     },
   });
 }
+
+export function simulateCode(sourceCode, language = "python") {
+  return request("/simulate", {
+    method: "POST",
+    body: JSON.stringify({ source_code: sourceCode, language }),
+  });
+}

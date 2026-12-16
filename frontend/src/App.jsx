@@ -14,6 +14,7 @@ import {
   getCurrentUser,
   getReport,
   reviewEvent,
+  simulateCode,
   startAssessment,
   submitAnswer,
 } from "./services/api.js";
@@ -75,6 +76,10 @@ export default function App() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const [simulation, setSimulation] = useState(null);
+  const [simLoading, setSimLoading] = useState(false);
+  const [simError, setSimError] = useState(null);
 
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
   const [benchmarkData, setBenchmarkData] = useState(null);
@@ -139,6 +144,8 @@ export default function App() {
     setAssessmentCompleted(false);
     setTurnHistory([]);
     setReport(null);
+    setSimulation(null);
+    setSimError(null);
     setError(null);
   }, []);
 
@@ -146,6 +153,8 @@ export default function App() {
     (newCode) => {
       setCodeByLanguage((prev) => ({ ...prev, [language]: newCode }));
       setActivePreset(null);
+      setSimulation(null);
+      setSimError(null);
       setError(null);
     },
     [language]
@@ -240,6 +249,20 @@ export default function App() {
       setLoading(false);
     }
   }, [studentRef, language, sourceCode]);
+
+  const handleRunSimulation = useCallback(async () => {
+    setSimLoading(true);
+    setSimError(null);
+    try {
+      const simResult = await simulateCode(sourceCode, language);
+      setSimulation(simResult);
+    } catch (err) {
+      setSimError(err.message);
+      setSimulation(null);
+    } finally {
+      setSimLoading(false);
+    }
+  }, [sourceCode, language]);
 
   const handleStartProbe = useCallback(async () => {
     if (!assessmentId) {
@@ -466,6 +489,10 @@ export default function App() {
                 error={error}
                 onSubmitAndAnalyze={handleSubmitAndAnalyze}
                 onStartProbe={handleStartProbe}
+                simulation={simulation}
+                simLoading={simLoading}
+                simError={simError}
+                onRunSimulation={handleRunSimulation}
               />
             )}
 
