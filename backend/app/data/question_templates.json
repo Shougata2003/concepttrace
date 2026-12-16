@@ -135,6 +135,27 @@
     ]
   },
   {
+    "template_id": "LOOP_EXPLAIN_01",
+    "concept": "loops",
+    "question_type": "explain",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "required_bindings": ["loop_type"],
+    "prompt_template": "Explain what termination condition governs this `{loop_type}` loop and what happens if that condition never becomes false.",
+    "followup_trace_prompt": "Trace the first two iterations of this `{loop_type}` loop and explain what changes between iterations to guarantee termination.",
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Identifies the condition or iterable controlling when the `{loop_type}` loop stops."
+      },
+      {
+        "id": "INV_2",
+        "description": "Explains that failing to update loop state or exhaust the iterable causes an infinite loop."
+      }
+    ]
+  },
+  {
     "template_id": "FUNC_PREDICT_01",
     "concept": "functions",
     "question_type": "predict",
@@ -142,7 +163,7 @@
     "mutation_kind": null,
     "required_bindings": ["func_name"],
     "prompt_template": "In function `{func_name}`, what changes for callers if its `return` statement is omitted or moved inside a loop?",
-    "followup_trace_prompt": null,
+    "followup_trace_prompt": "Trace a sample call to `{func_name}` showing what value is returned to the caller in both cases.",
     "visual_trace": null,
     "rubric_invariants": [
       {
@@ -152,6 +173,27 @@
       {
         "id": "INV_2",
         "description": "Moving `return` inside a loop exits `{func_name}` immediately on the first iteration it executes."
+      }
+    ]
+  },
+  {
+    "template_id": "FUNC_EXPLAIN_01",
+    "concept": "functions",
+    "question_type": "explain",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "required_bindings": ["func_name"],
+    "prompt_template": "What parameters does `{func_name}` accept, and what side effects or return values does it produce for its caller?",
+    "followup_trace_prompt": "Give a concrete call example for `{func_name}` and trace how its local variables behave during execution.",
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Identifies the input parameters received by `{func_name}`."
+      },
+      {
+        "id": "INV_2",
+        "description": "Describes the observable effect (state mutation, output, or return value) of `{func_name}`."
       }
     ]
   }
