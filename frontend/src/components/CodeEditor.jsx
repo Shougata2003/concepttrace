@@ -1,31 +1,21 @@
 import { useMemo } from "react";
+import { LANGUAGE_MAP, LANGUAGE_PRESETS } from "../data/languagePresets.js";
 
-export const LINKED_LIST_SAMPLE_CODE = `class Node:
-    def __init__(self, data):
-        self.data = data
-        self.next = None
-
-
-def traverse(head):
-    temp = head
-    while temp.next is not None:
-        print(temp.data)
-        temp = temp.next
-`;
-
-export const STUDENT_A_PRESET_ANSWER =
-  "It prints the final node data (20) instead of skipping it, exits with temp == None instead of stopping on the tail node, and an empty list head = None runs safely without an AttributeError.";
-
-export const STUDENT_B_PRESET_ANSWER =
-  "It moves through the list and prints the last node";
+export const LINKED_LIST_SAMPLE_CODE = LANGUAGE_MAP.python.linkedListCode;
+export const STUDENT_A_PRESET_ANSWER = LANGUAGE_MAP.python.studentAAnswer;
+export const STUDENT_B_PRESET_ANSWER = LANGUAGE_MAP.python.studentBAnswer;
 
 export default function CodeEditor({
+  language = "python",
+  onLanguageChange,
   sourceCode,
   onChange,
   evidence = [],
   onSelectPresetAnswer,
   activePreset,
 }) {
+  const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
+
   const lines = useMemo(() => {
     const split = (sourceCode || "").split("\n");
     return split.length > 0 ? split : [""];
@@ -45,27 +35,54 @@ export default function CodeEditor({
     <section className="panel" aria-labelledby="code-editor-heading">
       <div className="panel-header">
         <h2 id="code-editor-heading" className="panel-title">
-          Python Source Workspace
+          {activeLang.label} Source Workspace
         </h2>
         <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-          {lines.length} line(s) · Static AST only
+          {lines.length} line(s) · {activeLang.parserLabel}
         </span>
+      </div>
+
+      {/* Prominent Language Selector Bar */}
+      <div
+        className="language-bar"
+        role="tablist"
+        aria-label="Target programming language"
+      >
+        {LANGUAGE_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            role="tab"
+            className="lang-pill"
+            aria-selected={language === preset.id}
+            onClick={() => onLanguageChange?.(preset.id)}
+          >
+            {preset.label}
+          </button>
+        ))}
       </div>
 
       <div className="preset-toolbar" role="group" aria-label="Demo presets">
         <button
           type="button"
           className="btn"
-          onClick={() => onChange(LINKED_LIST_SAMPLE_CODE)}
+          onClick={() => onChange(activeLang.linkedListCode)}
         >
           Load Linked-List Sample
         </button>
         <button
           type="button"
+          className="btn"
+          onClick={() => onChange(activeLang.loopCode)}
+        >
+          Load Loop Sample
+        </button>
+        <button
+          type="button"
           className={`btn ${activePreset === "student_a" ? "btn-green" : ""}`}
           onClick={() => {
-            onChange(LINKED_LIST_SAMPLE_CODE);
-            onSelectPresetAnswer?.("student_a", STUDENT_A_PRESET_ANSWER);
+            onChange(activeLang.linkedListCode);
+            onSelectPresetAnswer?.("student_a", activeLang.studentAAnswer);
           }}
         >
           Preset: Student A (Deep Reasoner)
@@ -74,8 +91,8 @@ export default function CodeEditor({
           type="button"
           className={`btn ${activePreset === "student_b" ? "btn-amber" : ""}`}
           onClick={() => {
-            onChange(LINKED_LIST_SAMPLE_CODE);
-            onSelectPresetAnswer?.("student_b", STUDENT_B_PRESET_ANSWER);
+            onChange(activeLang.linkedListCode);
+            onSelectPresetAnswer?.("student_b", activeLang.studentBAnswer);
           }}
         >
           Preset: Student B (Surface Gap)
@@ -92,15 +109,25 @@ export default function CodeEditor({
                 <span
                   key={lineNo}
                   className={`line-num ${isHighlighted ? "line-num-highlighted" : ""}`}
-                  title={isHighlighted ? "AST evidence detected on this line" : undefined}
+                  title={isHighlighted ? "AST/CST evidence detected on this line" : undefined}
                 >
                   {lineNo}
                 </span>
               );
             })}
           </div>
-          <label htmlFor="python-source-editor" className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>
-            Python source code
+          <label
+            htmlFor="python-source-editor"
+            className="sr-only"
+            style={{
+              position: "absolute",
+              width: 1,
+              height: 1,
+              overflow: "hidden",
+              clip: "rect(0 0 0 0)",
+            }}
+          >
+            {activeLang.label} source code
           </label>
           <textarea
             id="python-source-editor"
@@ -108,7 +135,7 @@ export default function CodeEditor({
             spellCheck={false}
             value={sourceCode}
             onChange={(e) => onChange(e.target.value)}
-            placeholder="# Paste Python code or click Load Linked-List Sample..."
+            placeholder={`Paste ${activeLang.label} code or click Load Linked-List Sample...`}
           />
         </div>
       </div>

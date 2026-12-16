@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { LANGUAGE_MAP } from "../data/languagePresets.js";
 import StatusBadge from "./StatusBadge.jsx";
 
 function computeChangedLines(originalCode, mutatedCode) {
@@ -16,6 +17,7 @@ function computeChangedLines(originalCode, mutatedCode) {
 
 function LinkedListVisualTrace({ visualTrace }) {
   const nodes = visualTrace?.nodes || ["10", "20", "None"];
+  const nullLabel = nodes[2] || "None";
   return (
     <div
       style={{
@@ -37,7 +39,7 @@ function LinkedListVisualTrace({ visualTrace }) {
       </div>
       <svg
         role="img"
-        aria-label={`Linked list trace showing nodes ${nodes.join(" to ")}. Original condition stops temp at node 20; modified condition advances temp until None.`}
+        aria-label={`Linked list trace showing nodes ${nodes.join(" to ")}. Original condition stops temp at node ${nodes[1] || "20"}; modified condition advances temp until ${nullLabel}.`}
         viewBox="0 0 560 155"
         width="100%"
         height="155"
@@ -56,13 +58,11 @@ function LinkedListVisualTrace({ visualTrace }) {
           </marker>
         </defs>
 
-        {/* Original pointer marker */}
         <text x="235" y="20" fill="#38bdf8" fontSize="11" fontWeight="700" textAnchor="middle">
-          Original stops here (temp.next == None)
+          Original stops here (next == {nullLabel})
         </text>
         <path d="M235 26 L235 44" stroke="#38bdf8" strokeWidth="2" />
 
-        {/* Node 10 */}
         <rect x="28" y="48" width="96" height="44" rx="8" fill="#111827" stroke="#374151" strokeWidth="2" />
         <text x="76" y="75" fill="#e5e7eb" fontSize="14" fontWeight="700" textAnchor="middle">
           [{nodes[0] || "10"}]
@@ -70,7 +70,6 @@ function LinkedListVisualTrace({ visualTrace }) {
 
         <line x1="124" y1="70" x2="180" y2="70" stroke="#9ca3af" strokeWidth="2" markerEnd="url(#ll-arrow)" />
 
-        {/* Node 20 */}
         <rect x="186" y="48" width="98" height="44" rx="8" fill="#111827" stroke="#38bdf8" strokeWidth="2" />
         <text x="235" y="75" fill="#e5e7eb" fontSize="14" fontWeight="700" textAnchor="middle">
           [{nodes[1] || "20"}]
@@ -78,16 +77,14 @@ function LinkedListVisualTrace({ visualTrace }) {
 
         <line x1="284" y1="70" x2="342" y2="70" stroke="#9ca3af" strokeWidth="2" markerEnd="url(#ll-arrow)" />
 
-        {/* None */}
         <rect x="348" y="48" width="96" height="44" rx="8" fill="#111827" stroke="#f59e0b" strokeWidth="2" strokeDasharray="5 3" />
         <text x="396" y="75" fill="#fcd34d" fontSize="14" fontWeight="700" textAnchor="middle">
-          {nodes[2] || "None"}
+          {nullLabel}
         </text>
 
-        {/* Modified pointer marker */}
         <path d="M396 96 L396 116" stroke="#f59e0b" strokeWidth="2" />
         <text x="396" y="134" fill="#fcd34d" fontSize="11" fontWeight="700" textAnchor="middle">
-          Modified exits here (temp == None)
+          Modified exits here (temp == {nullLabel})
         </text>
       </svg>
     </div>
@@ -96,6 +93,7 @@ function LinkedListVisualTrace({ visualTrace }) {
 
 export default function QuestionCard({
   question,
+  language = "python",
   answer,
   onAnswerChange,
   onSubmitAnswer,
@@ -111,6 +109,8 @@ export default function QuestionCard({
   if (!question) {
     return null;
   }
+
+  const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
 
   return (
     <section className="panel" aria-live="polite" aria-labelledby="active-probe-heading">
@@ -133,6 +133,7 @@ export default function QuestionCard({
         </div>
 
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <StatusBadge status="COUNTERFACTUAL" labelOverride={activeLang.label} />
           <StatusBadge status={question.probe_mode} />
           <span className="badge badge-neutral">
             Type: {question.question_type} · {question.template_id}
@@ -165,6 +166,21 @@ export default function QuestionCard({
               Prior turn rationale: {lastFeedback.rationale}
             </div>
           )}
+          {Array.isArray(lastFeedback.checking_trace) && lastFeedback.checking_trace.length > 0 && (
+            <ul
+              aria-label="Prior turn verification trace"
+              style={{
+                margin: "0.5rem 0 0",
+                paddingLeft: "1.2rem",
+                fontSize: "0.78rem",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {lastFeedback.checking_trace.map((stepText) => (
+                <li key={stepText}>{stepText}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -174,7 +190,10 @@ export default function QuestionCard({
 
       <div className="grid-2" style={{ marginBottom: "1rem" }}>
         <div className="diff-panel">
-          <div className="diff-header">Original Student Code</div>
+          <div className="diff-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>Original Student Code</span>
+            <span className="badge badge-neutral">{activeLang.label}</span>
+          </div>
           {origLines.map((line, idx) => (
             <div key={`orig-${idx}`} className="diff-line">
               <span className="diff-line-no">{idx + 1}</span>
@@ -184,10 +203,13 @@ export default function QuestionCard({
         </div>
 
         <div className="diff-panel">
-          <div className="diff-header">
-            {question.mutated_code
-              ? "Controlled Counterfactual Mutation (AST Diff)"
-              : "Target Code Scope (No Mutation Required)"}
+          <div className="diff-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>
+              {question.mutated_code
+                ? "Controlled Counterfactual Mutation (AST Diff)"
+                : "Target Code Scope (No Mutation Required)"}
+            </span>
+            <span className="badge badge-amber">{activeLang.label} · {activeLang.parserLabel}</span>
           </div>
           {(question.mutated_code ? mutLines : origLines).map((line, idx) => (
             <div

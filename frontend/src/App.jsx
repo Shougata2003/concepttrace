@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import BenchmarkModal from "./components/BenchmarkModal.jsx";
-import { LINKED_LIST_SAMPLE_CODE } from "./components/CodeEditor.jsx";
 import StatusBadge from "./components/StatusBadge.jsx";
+import { LANGUAGE_MAP, LANGUAGE_PRESETS } from "./data/languagePresets.js";
 import Assessment from "./pages/Assessment.jsx";
 import EntryAuthPage from "./pages/EntryAuthPage.jsx";
 import Home from "./pages/Home.jsx";
@@ -19,6 +19,12 @@ import {
 } from "./services/api.js";
 
 const SESSION_STORAGE_KEY = "concepttrace_session";
+
+function buildInitialCodeMap() {
+  return Object.fromEntries(
+    LANGUAGE_PRESETS.map((preset) => [preset.id, preset.linkedListCode])
+  );
+}
 
 function loadStoredSession() {
   try {
@@ -46,11 +52,13 @@ export default function App() {
   const [step, setStep] = useState(1);
   const [healthStatus, setHealthStatus] = useState("offline");
 
+  const [language, setLanguage] = useState("python");
+  const [codeByLanguage, setCodeByLanguage] = useState(() => buildInitialCodeMap());
+
   const [studentRef, setStudentRef] = useState(() => {
     const initial = loadStoredSession();
     return initial?.user?.email || initial?.user?.full_name || "demo_student_01";
   });
-  const [sourceCode, setSourceCode] = useState(LINKED_LIST_SAMPLE_CODE);
   const [activePreset, setActivePreset] = useState(null);
   const [presetAnswer, setPresetAnswer] = useState("");
 
@@ -72,6 +80,8 @@ export default function App() {
   const [benchmarkData, setBenchmarkData] = useState(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState(null);
+
+  const sourceCode = codeByLanguage[language] ?? LANGUAGE_MAP[language]?.linkedListCode ?? "";
 
   useEffect(() => {
     let active = true;
@@ -117,6 +127,29 @@ export default function App() {
     // Verify persisted token once on initial mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleLanguageChange = useCallback((nextLang) => {
+    setLanguage(nextLang);
+    setActivePreset(null);
+    setPresetAnswer("");
+    setAnalysis(null);
+    setAssessmentId(null);
+    setActiveQuestion(null);
+    setLastFeedback(null);
+    setAssessmentCompleted(false);
+    setTurnHistory([]);
+    setReport(null);
+    setError(null);
+  }, []);
+
+  const handleSourceCodeChange = useCallback(
+    (newCode) => {
+      setCodeByLanguage((prev) => ({ ...prev, [language]: newCode }));
+      setActivePreset(null);
+      setError(null);
+    },
+    [language]
+  );
 
   const handleAuthenticated = useCallback((authResponse) => {
     const nextSession = {
@@ -190,7 +223,7 @@ export default function App() {
     try {
       const sub = await createSubmission({
         student_ref: studentRef.trim(),
-        language: "python",
+        language,
         source_code: sourceCode,
       });
       const analyzed = await analyzeSubmission(sub.id);
@@ -206,7 +239,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [studentRef, sourceCode]);
+  }, [studentRef, language, sourceCode]);
 
   const handleStartProbe = useCallback(async () => {
     if (!assessmentId) {
@@ -268,6 +301,7 @@ export default function App() {
           answer,
           evaluation_status: res.evaluation_status,
           human_review_required: res.human_review_required,
+          checking_trace: res.checking_trace || [],
         },
       ]);
       setLastFeedback(res);
@@ -329,7 +363,7 @@ export default function App() {
           <div>
             <h1 className="brand-title">ConceptTrace Workstation</h1>
             <p className="brand-subtitle">
-              AST-Grounded Counterfactual Code Comprehension Assessment
+              Multi-Language AST-Grounded Counterfactual Code Comprehension Assessment
             </p>
           </div>
         </div>
@@ -419,13 +453,12 @@ export default function App() {
           <>
             {step === 1 && (
               <Home
+                language={language}
+                onLanguageChange={handleLanguageChange}
                 studentRef={studentRef}
                 onStudentRefChange={setStudentRef}
                 sourceCode={sourceCode}
-                onSourceCodeChange={(val) => {
-                  setSourceCode(val);
-                  setActivePreset(null);
-                }}
+                onSourceCodeChange={handleSourceCodeChange}
                 onSelectPresetAnswer={handleSelectPresetAnswer}
                 activePreset={activePreset}
                 analysis={analysis}
@@ -439,6 +472,7 @@ export default function App() {
             {step === 2 && (
               <Assessment
                 assessmentId={assessmentId}
+                language={language}
                 activeQuestion={activeQuestion}
                 answer={answer}
                 onAnswerChange={setAnswer}

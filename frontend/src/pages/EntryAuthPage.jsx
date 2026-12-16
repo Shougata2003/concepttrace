@@ -4,19 +4,19 @@ import { googleSignIn, signIn, signUp } from "../services/api.js";
 
 const SUPPORTED_LANGUAGES = [
   { name: "Python", live: true },
-  { name: "C", live: false },
-  { name: "C++", live: false },
-  { name: "Java", live: false },
-  { name: "JavaScript", live: false },
-  { name: "Rust", live: false },
-  { name: "Go", live: false },
-  { name: "TypeScript", live: false },
+  { name: "C", live: true },
+  { name: "C++", live: true },
+  { name: "Java", live: true },
+  { name: "JavaScript", live: true },
+  { name: "Rust", live: true },
+  { name: "Go", live: true },
+  { name: "TypeScript", live: true },
 ];
 
 const AST_GUARANTEES = [
   {
-    title: "Static AST Only (Zero Execution)",
-    detail: "Submitted code is inspected solely via Python ast.parse — never eval, exec, or subprocesses.",
+    title: "Static AST & Tree-sitter CST Only (Zero Execution)",
+    detail: "Submitted code is inspected solely via Python ast.parse and Tree-sitter CSTs — never eval, exec, or subprocesses.",
   },
   {
     title: "Bounded Parser Guardrails",

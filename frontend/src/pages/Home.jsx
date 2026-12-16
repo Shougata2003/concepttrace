@@ -1,7 +1,133 @@
 import CodeEditor from "../components/CodeEditor.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
+import { LANGUAGE_MAP } from "../data/languagePresets.js";
+
+function LiveCheckingPipeline({ language, analysis, loading, error }) {
+  const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
+
+  const parseStatus = loading
+    ? "FOLLOWUP_REQUIRED"
+    : error
+      ? "FAIL"
+      : analysis
+        ? "PASS"
+        : "UNTESTED";
+
+  const parseDetail = loading
+    ? `Parsing with ${activeLang.parserLabel}...`
+    : error
+      ? error
+      : analysis
+        ? `Verified via ${activeLang.parserLabel}`
+        : "Ready to validate syntax and AST bounds";
+
+  const evidenceItems = analysis?.evidence || [];
+  const spanSummary = evidenceItems
+    .map((ev) => `${ev.concept} (L${ev.start_line}–L${ev.end_line})`)
+    .join(", ");
+
+  const spanStatus = !analysis
+    ? error
+      ? "FAIL"
+      : "UNTESTED"
+    : evidenceItems.length > 0
+      ? "PASS"
+      : "FOLLOWUP_REQUIRED";
+
+  const bindingTargets = evidenceItems
+    .map((ev) => {
+      const m = ev.metadata || {};
+      if (m.pointer_variable) {
+        return `ptr=${m.pointer_variable}, attr=${m.next_attribute || "next"}`;
+      }
+      if (m.name) {
+        return `fn=${m.name}`;
+      }
+      if (m.loop_type) {
+        return `loop=${m.loop_type}`;
+      }
+      return ev.concept;
+    })
+    .slice(0, 3)
+    .join(" · ");
+
+  const bindingStatus = !analysis
+    ? "UNTESTED"
+    : evidenceItems.length > 0
+      ? "PASS"
+      : "FOLLOWUP_REQUIRED";
+
+  return (
+    <div className="pipeline-panel" aria-live="polite" aria-label="Live checking pipeline">
+      <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--text-secondary)" }}>
+        Live Deterministic Checking Pipeline ({activeLang.label})
+      </div>
+
+      <div className="pipeline-stage">
+        <div>
+          <strong>1. Static Grammar &amp; AST Parse</strong>
+          <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>{parseDetail}</div>
+        </div>
+        <StatusBadge
+          status={parseStatus}
+          labelOverride={
+            parseStatus === "UNTESTED"
+              ? "Pending"
+              : parseStatus === "FOLLOWUP_REQUIRED"
+                ? "Checking"
+                : undefined
+          }
+        />
+      </div>
+
+      <div className="pipeline-stage">
+        <div>
+          <strong>2. Concept &amp; Pointer Span Extraction</strong>
+          <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>
+            {analysis
+              ? spanSummary || "No enabled concepts matched"
+              : "Extracts exact line spans without executing code"}
+          </div>
+        </div>
+        <StatusBadge
+          status={spanStatus}
+          labelOverride={
+            spanStatus === "UNTESTED"
+              ? "Pending"
+              : spanStatus === "FOLLOWUP_REQUIRED"
+                ? "0 Concepts"
+                : undefined
+          }
+        />
+      </div>
+
+      <div className="pipeline-stage">
+        <div>
+          <strong>3. Counterfactual Invariant Binding</strong>
+          <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>
+            {analysis && evidenceItems.length > 0
+              ? bindingTargets
+              : "Binds pointer/loop/function targets for counterfactual probes"}
+          </div>
+        </div>
+        <StatusBadge
+          status={bindingStatus}
+          labelOverride={
+            bindingStatus === "UNTESTED"
+              ? "Pending"
+              : bindingStatus === "FOLLOWUP_REQUIRED"
+                ? "No Targets"
+                : undefined
+          }
+        />
+      </div>
+    </div>
+  );
+}
 
 export default function Home({
+  language,
+  onLanguageChange,
   studentRef,
   onStudentRefChange,
   sourceCode,
@@ -14,6 +140,8 @@ export default function Home({
   onSubmitAndAnalyze,
   onStartProbe,
 }) {
+  const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
       {error && (
@@ -24,6 +152,8 @@ export default function Home({
 
       <div className="grid-home">
         <CodeEditor
+          language={language}
+          onLanguageChange={onLanguageChange}
           sourceCode={sourceCode}
           onChange={onSourceCodeChange}
           evidence={analysis?.evidence || []}
@@ -34,18 +164,33 @@ export default function Home({
         <section className="panel" aria-labelledby="ast-inspector-heading">
           <div className="panel-header">
             <h2 id="ast-inspector-heading" className="panel-title">
-              1. Submit &amp; AST Inspect
+              1. Submit &amp; AST Inspect ({activeLang.label})
             </h2>
             {analysis && (
-              <StatusBadge status="CONFIRMED" labelOverride={`Assessment #${analysis.assessment_id}`} />
+              <StatusBadge
+                status="CONFIRMED"
+                labelOverride={`Assessment #${analysis.assessment_id}`}
+              />
             )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "1rem" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.75rem",
+              marginBottom: "1rem",
+            }}
+          >
             <div>
               <label
                 htmlFor="student-ref-input"
-                style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.3rem" }}
+                style={{
+                  display: "block",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  marginBottom: "0.3rem",
+                }}
               >
                 Student Reference ID
               </label>
@@ -83,16 +228,24 @@ export default function Home({
             </div>
           </div>
 
-          {!analysis ? (
-            <div className="alert-box alert-info">
-              Load the Linked-List Sample or paste Python code, then click{" "}
-              <strong>Submit &amp; Extract AST Evidence</strong> to inspect static concept spans
-              without executing submitted code.
-            </div>
-          ) : (
+          <LiveCheckingPipeline
+            language={language}
+            analysis={analysis}
+            loading={loading}
+            error={error}
+          />
+
+          {analysis && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
               <div>
-                <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.4rem" }}>
+                <div
+                  style={{
+                    fontSize: "0.8rem",
+                    fontWeight: 700,
+                    color: "var(--text-secondary)",
+                    marginBottom: "0.4rem",
+                  }}
+                >
                   Detected Enabled Concepts ({analysis.detected_concepts.length})
                 </div>
                 {analysis.detected_concepts.length === 0 ? (
@@ -111,7 +264,14 @@ export default function Home({
               <div className="evidence-list">
                 {analysis.evidence.map((item) => (
                   <div key={item.id} className="evidence-item">
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "0.5rem",
+                      }}
+                    >
                       <strong style={{ fontSize: "0.86rem" }}>
                         {item.concept} · Lines {item.start_line}–{item.end_line}
                       </strong>
