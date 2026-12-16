@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import BenchmarkModal from "./components/BenchmarkModal.jsx";
+import ExecutionSimulator from "./components/ExecutionSimulator.jsx";
 import StatusBadge from "./components/StatusBadge.jsx";
-import { LANGUAGE_MAP, LANGUAGE_PRESETS } from "./data/languagePresets.js";
+import { LANGUAGE_MAP, LANGUAGE_PRESETS, getTopicCode } from "./data/languagePresets.js";
 import Assessment from "./pages/Assessment.jsx";
 import EntryAuthPage from "./pages/EntryAuthPage.jsx";
 import Home from "./pages/Home.jsx";
@@ -50,10 +51,11 @@ function saveStoredSession(session) {
 
 export default function App() {
   const [session, setSession] = useState(() => loadStoredSession());
-  const [step, setStep] = useState(1);
+  const [activeView, setActiveView] = useState("studio");
   const [healthStatus, setHealthStatus] = useState("offline");
 
   const [language, setLanguage] = useState("python");
+  const [topicId, setTopicId] = useState("linked_list");
   const [codeByLanguage, setCodeByLanguage] = useState(() => buildInitialCodeMap());
 
   const [studentRef, setStudentRef] = useState(() => {
@@ -86,7 +88,7 @@ export default function App() {
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState(null);
 
-  const sourceCode = codeByLanguage[language] ?? LANGUAGE_MAP[language]?.linkedListCode ?? "";
+  const sourceCode = codeByLanguage[language] ?? getTopicCode(language, topicId);
 
   useEffect(() => {
     let active = true;
@@ -169,7 +171,7 @@ export default function App() {
     setSession(nextSession);
     saveStoredSession(nextSession);
     setStudentRef(authResponse.user.email || authResponse.user.full_name);
-    setStep(1);
+    setActiveView("studio");
     setError(null);
   }, []);
 
@@ -188,14 +190,14 @@ export default function App() {
     setSession(guestSession);
     saveStoredSession(guestSession);
     setStudentRef("demo_student_01");
-    setStep(1);
+    setActiveView("studio");
     setError(null);
   }, []);
 
   const handleSignOut = useCallback(() => {
     setSession(null);
     saveStoredSession(null);
-    setStep(1);
+    setActiveView("studio");
     setAnalysis(null);
     setAssessmentId(null);
     setActiveQuestion(null);
@@ -203,6 +205,7 @@ export default function App() {
     setAssessmentCompleted(false);
     setTurnHistory([]);
     setReport(null);
+    setSimulation(null);
     setError(null);
   }, []);
 
@@ -250,19 +253,25 @@ export default function App() {
     }
   }, [studentRef, language, sourceCode]);
 
-  const handleRunSimulation = useCallback(async () => {
-    setSimLoading(true);
-    setSimError(null);
-    try {
-      const simResult = await simulateCode(sourceCode, language);
-      setSimulation(simResult);
-    } catch (err) {
-      setSimError(err.message);
-      setSimulation(null);
-    } finally {
-      setSimLoading(false);
-    }
-  }, [sourceCode, language]);
+  const handleRunSimulation = useCallback(
+    async (switchToSimulatorView = false) => {
+      setSimLoading(true);
+      setSimError(null);
+      try {
+        const simResult = await simulateCode(sourceCode, language);
+        setSimulation(simResult);
+        if (switchToSimulatorView) {
+          setActiveView("simulator");
+        }
+      } catch (err) {
+        setSimError(err.message);
+        setSimulation(null);
+      } finally {
+        setSimLoading(false);
+      }
+    },
+    [sourceCode, language]
+  );
 
   const handleStartProbe = useCallback(async () => {
     if (!assessmentId) {
@@ -274,7 +283,7 @@ export default function App() {
       const q1 = await startAssessment(assessmentId);
       setActiveQuestion(q1);
       setAnswer(presetAnswer || "");
-      setStep(2);
+      setActiveView("probe");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -292,7 +301,7 @@ export default function App() {
       try {
         const rep = await getReport(targetAssessmentId);
         setReport(rep);
-        setStep(3);
+        setActiveView("report");
       } catch (err) {
         setError(err.message);
       } finally {
@@ -363,7 +372,7 @@ export default function App() {
   );
 
   const handleReset = useCallback(() => {
-    setStep(1);
+    setActiveView("studio");
     setAnalysis(null);
     setAssessmentId(null);
     setActiveQuestion(null);
@@ -429,55 +438,95 @@ export default function App() {
         </div>
       </header>
 
-      {isEntered && (
-        <nav className="stepper-bar" aria-label="Assessment workflow steps">
-          <button
-            type="button"
-            className="step-pill"
-            aria-current={step === 1 ? "step" : undefined}
-            onClick={() => setStep(1)}
-          >
-            1. Submit &amp; AST Inspect
-          </button>
-          <button
-            type="button"
-            className="step-pill"
-            aria-current={step === 2 ? "step" : undefined}
-            disabled={!assessmentId}
-            onClick={() => {
-              if (activeQuestion || assessmentCompleted) {
-                setStep(2);
-              } else {
-                handleStartProbe();
-              }
-            }}
-          >
-            2. Adaptive Counterfactual Probe
-          </button>
-          <button
-            type="button"
-            className="step-pill"
-            aria-current={step === 3 ? "step" : undefined}
-            disabled={!assessmentId}
-            onClick={() => loadReport(assessmentId)}
-          >
-            3. Auditable Evidence Report
-          </button>
-        </nav>
-      )}
-
-      <main className="main-container">
-        {!isEntered ? (
+      {!isEntered ? (
+        <main className="main-container">
           <EntryAuthPage
             onAuthenticated={handleAuthenticated}
             onGuestEntry={handleGuestEntry}
           />
-        ) : (
-          <>
-            {step === 1 && (
+        </main>
+      ) : (
+        <div className="workspace-layout">
+          <aside className="workspace-sidebar" aria-label="Code Laboratory Navigation">
+            <div className="sidebar-kicker">CONCEPTTRACE • CODE LABORATORY</div>
+            <nav className="sidebar-nav">
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                aria-current={activeView === "studio" ? "page" : undefined}
+                onClick={() => setActiveView("studio")}
+              >
+                <span>Code Studio &amp; Report</span>
+                <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                  {LANGUAGE_MAP[language]?.label}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                aria-current={activeView === "simulator" ? "page" : undefined}
+                onClick={() => {
+                  if (!simulation && sourceCode.trim()) {
+                    handleRunSimulation(true);
+                  } else {
+                    setActiveView("simulator");
+                  }
+                }}
+              >
+                <span>Step Simulator</span>
+                {simulation?.total_steps ? (
+                  <span style={{ fontSize: "0.72rem", color: "var(--accent-blue)" }}>
+                    {simulation.total_steps} steps
+                  </span>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                aria-current={activeView === "probe" ? "page" : undefined}
+                disabled={!assessmentId}
+                onClick={() => {
+                  if (activeQuestion || assessmentCompleted) {
+                    setActiveView("probe");
+                  } else {
+                    handleStartProbe();
+                  }
+                }}
+              >
+                <span>Counterfactual Probe</span>
+              </button>
+
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                aria-current={activeView === "report" ? "page" : undefined}
+                disabled={!assessmentId}
+                onClick={() => loadReport(assessmentId)}
+              >
+                <span>Evidence Report</span>
+              </button>
+
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                aria-current={benchmarkOpen ? "page" : undefined}
+                onClick={handleOpenBenchmark}
+              >
+                <span>Comparison Lab</span>
+                <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>A vs B</span>
+              </button>
+            </nav>
+          </aside>
+
+          <main className="main-container">
+            {activeView === "studio" && (
               <Home
                 language={language}
                 onLanguageChange={handleLanguageChange}
+                topicId={topicId}
+                onTopicChange={setTopicId}
                 studentRef={studentRef}
                 onStudentRefChange={setStudentRef}
                 sourceCode={sourceCode}
@@ -492,11 +541,47 @@ export default function App() {
                 simulation={simulation}
                 simLoading={simLoading}
                 simError={simError}
-                onRunSimulation={handleRunSimulation}
+                onRunSimulation={() => handleRunSimulation(false)}
               />
             )}
 
-            {step === 2 && (
+            {activeView === "simulator" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setActiveView("studio")}
+                  >
+                    ← Back to Code Studio
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-amber"
+                    disabled={simLoading || !sourceCode.trim()}
+                    onClick={() => handleRunSimulation(false)}
+                  >
+                    {simLoading ? "Simulating..." : "Re-Run Step Simulation"}
+                  </button>
+                </div>
+
+                {simError && (
+                  <div className="alert-box alert-error" role="alert">
+                    <strong>Simulator Error:</strong> {simError}
+                  </div>
+                )}
+
+                {simulation ? (
+                  <ExecutionSimulator sourceCode={sourceCode} simulation={simulation} />
+                ) : (
+                  <div className="panel">
+                    Click <strong>Re-Run Step Simulation</strong> to trace execution step by step.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeView === "probe" && (
               <Assessment
                 assessmentId={assessmentId}
                 language={language}
@@ -513,7 +598,7 @@ export default function App() {
               />
             )}
 
-            {step === 3 && (
+            {activeView === "report" && (
               <Report
                 report={report}
                 loading={loading}
@@ -524,9 +609,9 @@ export default function App() {
                 onBackToStart={handleReset}
               />
             )}
-          </>
-        )}
-      </main>
+          </main>
+        </div>
+      )}
 
       <BenchmarkModal
         isOpen={benchmarkOpen}

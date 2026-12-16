@@ -1,5 +1,5 @@
 import CodeEditor from "../components/CodeEditor.jsx";
-import ExecutionSimulator from "../components/ExecutionSimulator.jsx";
+import ExecutionSimulator, { CodeStructureSummary } from "../components/ExecutionSimulator.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
 
@@ -129,6 +129,8 @@ function LiveCheckingPipeline({ language, analysis, loading, error }) {
 export default function Home({
   language,
   onLanguageChange,
+  topicId,
+  onTopicChange,
   studentRef,
   onStudentRefChange,
   sourceCode,
@@ -159,6 +161,8 @@ export default function Home({
         <CodeEditor
           language={language}
           onLanguageChange={onLanguageChange}
+          topicId={topicId}
+          onTopicChange={onTopicChange}
           sourceCode={sourceCode}
           onChange={onSourceCodeChange}
           evidence={analysis?.evidence || []}
@@ -248,6 +252,12 @@ export default function Home({
             loading={loading}
             error={error}
           />
+
+          {simulation?.code_structure_report && (
+            <div style={{ marginBottom: "0.9rem" }}>
+              <CodeStructureSummary report={simulation.code_structure_report} />
+            </div>
+          )}
 
           {analysis && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>

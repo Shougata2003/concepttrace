@@ -1,5 +1,10 @@
 import { useMemo } from "react";
-import { LANGUAGE_MAP, LANGUAGE_PRESETS } from "../data/languagePresets.js";
+import {
+  LANGUAGE_MAP,
+  LANGUAGE_PRESETS,
+  TOPIC_PRESETS,
+  getTopicCode,
+} from "../data/languagePresets.js";
 
 export const LINKED_LIST_SAMPLE_CODE = LANGUAGE_MAP.python.linkedListCode;
 export const STUDENT_A_PRESET_ANSWER = LANGUAGE_MAP.python.studentAAnswer;
@@ -8,6 +13,8 @@ export const STUDENT_B_PRESET_ANSWER = LANGUAGE_MAP.python.studentBAnswer;
 export default function CodeEditor({
   language = "python",
   onLanguageChange,
+  topicId = "linked_list",
+  onTopicChange,
   sourceCode,
   onChange,
   evidence = [],
@@ -62,25 +69,40 @@ export default function CodeEditor({
         ))}
       </div>
 
+      {/* Multi-Topic Starter Library */}
+      <div className="preset-toolbar" role="group" aria-label="Algorithm topic starters">
+        {TOPIC_PRESETS.map((topic) => (
+          <button
+            key={topic.id}
+            type="button"
+            className={`btn ${topicId === topic.id ? "btn-primary" : ""}`}
+            style={{ padding: "0.32rem 0.65rem", fontSize: "0.78rem" }}
+            onClick={() => {
+              onTopicChange?.(topic.id);
+              onChange(getTopicCode(language, topic.id));
+            }}
+          >
+            {topic.label}
+          </button>
+        ))}
+      </div>
+
       <div className="preset-toolbar" role="group" aria-label="Demo presets">
         <button
           type="button"
           className="btn"
-          onClick={() => onChange(activeLang.linkedListCode)}
+          onClick={() => {
+            onTopicChange?.("linked_list");
+            onChange(activeLang.linkedListCode);
+          }}
         >
           Load Linked-List Sample
         </button>
         <button
           type="button"
-          className="btn"
-          onClick={() => onChange(activeLang.loopCode)}
-        >
-          Load Loop Sample
-        </button>
-        <button
-          type="button"
           className={`btn ${activePreset === "student_a" ? "btn-green" : ""}`}
           onClick={() => {
+            onTopicChange?.("linked_list");
             onChange(activeLang.linkedListCode);
             onSelectPresetAnswer?.("student_a", activeLang.studentAAnswer);
           }}
@@ -91,6 +113,7 @@ export default function CodeEditor({
           type="button"
           className={`btn ${activePreset === "student_b" ? "btn-amber" : ""}`}
           onClick={() => {
+            onTopicChange?.("linked_list");
             onChange(activeLang.linkedListCode);
             onSelectPresetAnswer?.("student_b", activeLang.studentBAnswer);
           }}
@@ -135,7 +158,7 @@ export default function CodeEditor({
             spellCheck={false}
             value={sourceCode}
             onChange={(e) => onChange(e.target.value)}
-            placeholder={`Paste ${activeLang.label} code or click Load Linked-List Sample...`}
+            placeholder={`Paste ${activeLang.label} code or pick a topic preset...`}
           />
         </div>
       </div>

@@ -157,3 +157,99 @@ def test_simulate_api_endpoint_valid_and_syntax_error(client: TestClient) -> Non
     detail = bad_resp.json()["detail"]
     assert detail["status"] == "error"
     assert detail["line"] == 1
+
+
+def test_linked_list_emits_explicit_control_flow_and_structure_report() -> None:
+    source_code = SAMPLE_LINKED_LIST_PATH.read_text(encoding="utf-8")
+    result = simulate_code_execution(source_code, language="python")
+
+    assert result["status"] == "ok"
+    report = result["code_structure_report"]
+    assert report is not None
+    assert report["topic_classification"] == "Linked List Traversal"
+    assert any(fn["name"] == "traverse" for fn in report["functions"])
+    assert len(report["loops"]) == 1
+    assert report["loops"][0]["condition"] == "temp.next is not None"
+
+    steps = result["steps"]
+    phases = [s["flow_phase"] for s in steps]
+    assert "INITIALIZE" in phases
+    assert "CONDITION_EVAL" in phases
+    assert "LOOP_BACK" in phases
+    assert "RETURN" in phases
+    assert phases[-1] == "TERMINATE"
+    assert steps[-1]["next_line_number"] is None
+    for idx in range(len(steps) - 1):
+        assert steps[idx]["next_line_number"] == steps[idx + 1]["line_number"]
+
+    cond_steps = [s for s in steps if s["flow_phase"] == "CONDITION_EVAL"]
+    assert cond_steps[0]["condition_expression"] == "temp.next is not None"
+    assert cond_steps[0]["condition_result"] == "TRUE"
+    assert cond_steps[-1]["condition_result"] == "FALSE"
+
+
+def test_recursive_factorial_tracks_recursive_calls_and_structure_report() -> None:
+    code = (
+        "def factorial(n):\n"
+        "    if n <= 1:\n"
+        "        return 1\n"
+        "    return n * factorial(n - 1)\n\n"
+        "res = factorial(4)\n"
+        "print(res)\n"
+    )
+    result = simulate_code_execution(code, language="python")
+    assert result["status"] == "ok"
+    assert result["final_output"] == "24\n"
+
+    report = result["code_structure_report"]
+    assert report["topic_classification"] == "Recursion"
+    assert any(c["expression"] == "n <= 1" for c in report["conditions"])
+
+    phases = [s["flow_phase"] for s in result["steps"]]
+    assert "INITIALIZE" in phases
+    assert "RECURSIVE_CALL" in phases
+    assert "CONDITION_EVAL" in phases
+    assert "RETURN" in phases
+
+
+def test_binary_search_and_bubble_sort_simulation() -> None:
+    binary_search_code = (
+        "def binary_search(arr, target):\n"
+        "    low = 0\n"
+        "    high = len(arr) - 1\n"
+        "    while low <= high:\n"
+        "        mid = (low + high) // 2\n"
+        "        if arr[mid] == target:\n"
+        "            return mid\n"
+        "        elif arr[mid] < target:\n"
+        "            low = mid + 1\n"
+        "        else:\n"
+        "            high = mid - 1\n"
+        "    return -1\n\n"
+        "print(binary_search([2, 5, 8, 12, 16, 23], 16))\n"
+    )
+    bs_res = simulate_code_execution(binary_search_code, language="python")
+    assert bs_res["status"] == "ok"
+    assert bs_res["final_output"] == "4\n"
+    assert bs_res["code_structure_report"]["topic_classification"] == "Searching / Sorting"
+    assert any(
+        s["flow_phase"] == "CONDITION_EVAL" and s["condition_expression"] == "low <= high"
+        for s in bs_res["steps"]
+    )
+    assert any(s["flow_phase"] == "LOOP_BACK" for s in bs_res["steps"])
+
+    bubble_code = (
+        "def bubble_sort(arr):\n"
+        "    n = len(arr)\n"
+        "    for i in range(n - 1):\n"
+        "        for j in range(n - 1 - i):\n"
+        "            if arr[j] > arr[j + 1]:\n"
+        "                arr[j], arr[j + 1] = arr[j + 1], arr[j]\n"
+        "    return arr\n\n"
+        "print(bubble_sort([5, 2, 8, 1]))\n"
+    )
+    sort_res = simulate_code_execution(bubble_code, language="python")
+    assert sort_res["status"] == "ok"
+    assert sort_res["final_output"] == "[1, 2, 5, 8]\n"
+    assert sort_res["code_structure_report"]["topic_classification"] == "Searching / Sorting"
+
