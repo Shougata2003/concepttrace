@@ -556,43 +556,119 @@ textarea {
   font-weight: 700;
 }
 
-.entry-grid {
-  display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  gap: 1.5rem;
-  align-items: start;
+.cover-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5rem 1rem 3rem;
+  gap: 2rem;
 }
 
-@media (max-width: 960px) {
-  .entry-grid {
-    grid-template-columns: 1fr;
-  }
+.cover-hero {
+  width: 100%;
+  max-width: 720px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.95rem;
+}
+
+.cover-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.cover-brand-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: #162033;
+  display: grid;
+  place-items: center;
+  color: var(--accent-blue);
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 1.15rem;
+}
+
+.cover-hero-title {
+  margin: 0;
+  font-size: clamp(2.25rem, 4vw, 2.625rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: #f8fafc;
+}
+
+.cover-hero-tagline {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.cover-auth-card {
+  width: 100%;
+  max-width: 460px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 1.5rem;
+}
+
+.cover-form-label {
+  display: block;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.35rem;
+}
+
+.cover-input {
+  width: 100%;
+  font-size: 0.9375rem;
+  padding: 0.6rem 0.8rem;
+}
+
+.cover-feature-strip {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.65rem 1.25rem;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.cover-feature-dot {
+  color: var(--border-strong);
 }
 
 .lang-strip {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 0.45rem;
 }
 
 .lang-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.25rem 0.65rem;
-  border-radius: 6px;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-canvas);
+  background: var(--bg-panel);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
+  font-weight: 600;
   color: var(--text-secondary);
-}
-
-.lang-chip-active {
-  border-color: var(--accent-green);
-  background: rgba(16, 185, 129, 0.14);
-  color: #6ee7b7;
-  font-weight: 700;
 }
 
 .auth-tabs {

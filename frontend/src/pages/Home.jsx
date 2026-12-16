@@ -133,7 +133,7 @@ function DiagnosticReportPanel({
             disabled={!isValid || loading || analysis.detected_concepts.length === 0}
             onClick={onStartProbe}
           >
-            Start Adaptive Counterfactual Probe →
+            Start Logic Probe →
           </button>
         )}
       </div>
@@ -210,7 +210,7 @@ export default function Home({
                   marginBottom: "0.3rem",
                 }}
               >
-                Student Reference ID
+                User Reference
               </label>
               <input
                 id="student-ref-input"
@@ -219,7 +219,7 @@ export default function Home({
                 style={{ width: "100%" }}
                 value={studentRef}
                 onChange={(e) => onStudentRefChange(e.target.value)}
-                placeholder="e.g. demo_student_01"
+                placeholder="e.g. guest@concepttrace.app"
               />
             </div>
 

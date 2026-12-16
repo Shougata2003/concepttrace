@@ -55,7 +55,7 @@ export default function App() {
 
   const [studentRef, setStudentRef] = useState(() => {
     const initial = loadStoredSession();
-    return initial?.user?.email || initial?.user?.full_name || "demo_student_01";
+    return initial?.user?.email || initial?.user?.full_name || "guest@concepttrace.app";
   });
 
   const [diagnostics, setDiagnostics] = useState(null);
@@ -168,9 +168,9 @@ export default function App() {
     const guestSession = {
       access_token: null,
       user: {
-        full_name: "Guest Judge",
-        email: "judge_demo@concepttrace.local",
-        role: "educator",
+        full_name: "Guest Developer",
+        email: "guest@concepttrace.app",
+        role: "student",
         auth_provider: "guest",
         email_verified: false,
       },
@@ -178,7 +178,7 @@ export default function App() {
     };
     setSession(guestSession);
     saveStoredSession(guestSession);
-    setStudentRef("demo_student_01");
+    setStudentRef("guest@concepttrace.app");
     setActiveView("studio");
     setError(null);
   }, []);
@@ -401,21 +401,21 @@ export default function App() {
             CT
           </div>
           <div>
-            <h1 className="brand-title">ConceptTrace Workstation</h1>
+            <h1 className="brand-title">ConceptTrace</h1>
             <p className="brand-subtitle">
-              Multi-Language AST-Grounded Counterfactual Code Comprehension Assessment
+              Code Diagnostics · Visual Execution Simulator · Logic Lab
             </p>
           </div>
         </div>
 
         <div className="topbar-actions">
           <StatusBadge status={healthStatus} />
-          <button type="button" className="btn btn-primary" onClick={handleOpenBenchmark}>
-            Method A vs. B Benchmark
-          </button>
 
           {isEntered && (
             <>
+              <button type="button" className="btn btn-primary" onClick={handleOpenBenchmark}>
+                Benchmark
+              </button>
               <div
                 style={{
                   display: "inline-flex",
@@ -430,11 +430,11 @@ export default function App() {
               >
                 <strong>{session.user.full_name}</strong>
                 {session.user.email_verified ? (
-                  <StatusBadge status="CONFIRMED" labelOverride="Verified Email" />
+                  <StatusBadge status="CONFIRMED" labelOverride="Verified" />
                 ) : (
                   <StatusBadge
                     status="COUNTERFACTUAL"
-                    labelOverride={session.isGuest ? "Guest Demo" : session.user.role}
+                    labelOverride={session.isGuest ? "Guest" : session.user.role}
                   />
                 )}
               </div>
@@ -455,8 +455,8 @@ export default function App() {
         </main>
       ) : (
         <div className="workspace-layout">
-          <aside className="workspace-sidebar" aria-label="Code Laboratory Navigation">
-            <div className="sidebar-kicker">CONCEPTTRACE • CODE LABORATORY</div>
+          <aside className="workspace-sidebar" aria-label="Workspace Navigation">
+            <div className="sidebar-kicker">CONCEPTTRACE • WORKSPACE</div>
             <nav className="sidebar-nav">
               <button
                 type="button"
@@ -464,7 +464,7 @@ export default function App() {
                 aria-current={activeView === "studio" ? "page" : undefined}
                 onClick={() => setActiveView("studio")}
               >
-                <span>Code Studio &amp; Report</span>
+                <span>Code Analyzer</span>
                 <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
                   {LANGUAGE_MAP[language]?.label}
                 </span>
@@ -502,7 +502,7 @@ export default function App() {
                   }
                 }}
               >
-                <span>Counterfactual Probe</span>
+                <span>Logic Probe</span>
               </button>
 
               <button
@@ -521,7 +521,7 @@ export default function App() {
                 aria-current={benchmarkOpen ? "page" : undefined}
                 onClick={handleOpenBenchmark}
               >
-                <span>Comparison Lab</span>
+                <span>Benchmark</span>
                 <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>A vs B</span>
               </button>
             </nav>

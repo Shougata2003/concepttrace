@@ -1,35 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import StatusBadge from "../components/StatusBadge.jsx";
 import { getAuthConfig, googleSignIn, signIn, signUp } from "../services/api.js";
 
 const SUPPORTED_LANGUAGES = [
-  { name: "Python", live: true },
-  { name: "C", live: true },
-  { name: "C++", live: true },
-  { name: "Java", live: true },
-  { name: "JavaScript", live: true },
-  { name: "Rust", live: true },
-  { name: "Go", live: true },
-  { name: "TypeScript", live: true },
+  "Python",
+  "C",
+  "C++",
+  "Java",
+  "JavaScript",
+  "Rust",
+  "Go",
+  "TypeScript",
 ];
 
-const AST_GUARANTEES = [
-  {
-    title: "Static AST & Tree-sitter CST Only (Zero Execution)",
-    detail: "Submitted code is inspected solely via Python ast.parse and Tree-sitter CSTs — never eval, exec, or subprocesses.",
-  },
-  {
-    title: "Bounded Parser Guardrails",
-    detail: "Rejects null bytes and caps submissions at 16 KB, 300 lines, 1,500 AST nodes, and 40 levels of nesting.",
-  },
-  {
-    title: "Controlled Counterfactuals",
-    detail: "AST NodeTransformer mutations verify exact invariants (e.g. while temp.next → while temp is not None).",
-  },
-  {
-    title: "Auditable Evidence Graph",
-    detail: "Every verdict links back to exact source line spans, rubric invariants, and educator review overrides.",
-  },
+const FEATURE_LABELS = [
+  "8-Language Code Diagnostics",
+  "Step-by-Step Visual Simulator",
+  "Logic & Edge-Case Tracing",
 ];
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -97,7 +83,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
         }
       })
       .catch(() => {
-        // Keep Google button omitted when backend auth config cannot be reached.
+        // Omit Google Sign-In when runtime config is unavailable.
       });
     return () => {
       active = false;
@@ -129,10 +115,10 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
               credential: response.credential,
               role,
             });
-            setSuccessMessage("Google sign-in verified. Entering workstation...");
+            setSuccessMessage("Signed in! Opening workspace...");
             redirectTimerRef.current = window.setTimeout(() => {
               onAuthenticated(auth);
-            }, 300);
+            }, 250);
           } catch (err) {
             setError(err.message);
           } finally {
@@ -144,7 +130,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
       window.google.accounts.id.renderButton(googleBtnRef.current, {
         theme: "filled_black",
         size: "large",
-        width: 340,
+        width: 380,
         text: "continue_with",
       });
     };
@@ -226,12 +212,12 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
             });
       setSuccessMessage(
         mode === "signup"
-          ? "Account created! Entering ConceptTrace workstation..."
-          : "Signed in! Entering ConceptTrace workstation..."
+          ? "Account created! Opening workspace..."
+          : "Signed in! Opening workspace..."
       );
       redirectTimerRef.current = window.setTimeout(() => {
         onAuthenticated(auth);
-      }, 300);
+      }, 250);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -242,67 +228,29 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
   const strengthHint = getPasswordStrengthHint(password);
 
   return (
-    <div className="entry-grid">
-      <section className="panel" aria-labelledby="entry-overview-heading">
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.65rem", flexWrap: "wrap" }}>
-          <StatusBadge status="CONFIRMED" labelOverride="Hackfinity 2026 · Intelligence & Education" />
-          <StatusBadge status="COUNTERFACTUAL" labelOverride="Deterministic AST Core" />
+    <div className="cover-shell">
+      <header className="cover-hero">
+        <div className="cover-brand-row">
+          <div className="cover-brand-mark" aria-hidden="true">
+            CT
+          </div>
+          <h2 className="cover-hero-title">ConceptTrace</h2>
         </div>
 
-        <h2 id="entry-overview-heading" className="panel-title" style={{ fontSize: "1.35rem", marginBottom: "0.5rem" }}>
-          Verify Causal Code Comprehension Beyond Surface Paraphrasing
-        </h2>
-        <p style={{ margin: "0 0 1rem", fontSize: "0.92rem", color: "var(--text-secondary)" }}>
-          ConceptTrace inspects student submissions using static AST analysis, generates controlled
-          counterfactual code mutations, and adapts follow-up execution traces into an auditable
-          Evidence Graph for students and educators.
+        <p className="cover-hero-tagline">
+          Write or paste code in 8 languages, visualize execution step-by-step, and verify deep logic.
         </p>
 
-        <div style={{ marginBottom: "1.15rem" }}>
-          <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.45rem" }}>
-            Supported Languages (Static AST &amp; CST Engine)
-          </div>
-          <div className="lang-strip" aria-label="Supported programming languages">
-            {SUPPORTED_LANGUAGES.map((lang) => (
-              <span
-                key={lang.name}
-                className={`lang-chip ${lang.live ? "lang-chip-active" : ""}`}
-                title="Live static syntax and concept analyzer"
-              >
-                <span>{lang.name}</span>
-                <span style={{ fontSize: "0.68rem", opacity: 0.85 }}>LIVE</span>
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-          <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-            Verifiable AST &amp; Security Guarantees
-          </div>
-          {AST_GUARANTEES.map((item) => (
-            <div key={item.title} className="evidence-item">
-              <strong style={{ fontSize: "0.86rem", color: "var(--text-primary)" }}>
-                {item.title}
-              </strong>
-              <p style={{ margin: "0.2rem 0 0", fontSize: "0.81rem", color: "var(--text-secondary)" }}>
-                {item.detail}
-              </p>
-            </div>
+        <div className="lang-strip" aria-label="Supported programming languages">
+          {SUPPORTED_LANGUAGES.map((lang) => (
+            <span key={lang} className="lang-chip">
+              {lang}
+            </span>
           ))}
         </div>
-      </section>
+      </header>
 
-      <section className="panel" aria-labelledby="entry-auth-heading">
-        <div className="panel-header">
-          <h2 id="entry-auth-heading" className="panel-title">
-            Workstation Access
-          </h2>
-          <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-            PBKDF2 + HMAC Session Auth
-          </span>
-        </div>
-
+      <section className="cover-auth-card" aria-label="Account access">
         <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
           <button
             type="button"
@@ -333,34 +281,30 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
         </div>
 
         {error && (
-          <div className="alert-box alert-error" role="alert" style={{ marginBottom: "0.85rem" }}>
+          <div className="alert-box alert-error" role="alert" style={{ marginBottom: "0.9rem" }}>
             {error}
           </div>
         )}
 
         {successMessage && (
-          <div className="alert-box alert-success" role="status" style={{ marginBottom: "0.85rem" }}>
+          <div className="alert-box alert-success" role="status" style={{ marginBottom: "0.9rem" }}>
             {successMessage}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
           {mode === "signup" && (
             <div>
-              <label
-                htmlFor="auth-full-name"
-                style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.3rem" }}
-              >
+              <label htmlFor="auth-full-name" className="cover-form-label">
                 Full Name
               </label>
               <input
                 id="auth-full-name"
                 type="text"
-                className="input-field"
-                style={{ width: "100%" }}
+                className="input-field cover-input"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Aanya Sharma"
+                placeholder="Alex Rivera"
                 maxLength={80}
                 required
               />
@@ -368,37 +312,30 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
           )}
 
           <div>
-            <label
-              htmlFor="auth-email"
-              style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.3rem" }}
-            >
-              Email ID
+            <label htmlFor="auth-email" className="cover-form-label">
+              Email
             </label>
             <input
               id="auth-email"
               type="email"
-              className="input-field"
-              style={{ width: "100%" }}
+              className="input-field cover-input"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="student@university.edu"
+              placeholder="name@example.com"
               required
             />
           </div>
 
           <div>
-            <label
-              htmlFor="auth-password"
-              style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.3rem" }}
-            >
+            <label htmlFor="auth-password" className="cover-form-label">
               Password
             </label>
             <div className="password-input-row">
               <input
                 id="auth-password"
                 type={showPassword ? "text" : "password"}
-                className="input-field"
-                style={{ width: "100%", flex: 1 }}
+                className="input-field cover-input"
+                style={{ flex: 1 }}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
@@ -421,7 +358,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
                 aria-live="polite"
                 style={{
                   marginTop: "0.35rem",
-                  fontSize: "0.78rem",
+                  fontSize: "0.82rem",
                   fontWeight: 600,
                   color: strengthHint.color,
                 }}
@@ -433,18 +370,14 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
 
           {mode === "signup" && (
             <div>
-              <span
-                style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.35rem" }}
-              >
-                Account Role
-              </span>
+              <span className="cover-form-label">Role (optional)</span>
               <div className="role-toggle" role="group" aria-label="Select role">
                 <button
                   type="button"
                   className={`btn ${role === "student" ? "btn-primary" : ""}`}
                   onClick={() => setRole("student")}
                 >
-                  Student
+                  Developer / Student
                 </button>
                 <button
                   type="button"
@@ -457,27 +390,50 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
             </div>
           )}
 
-          <button type="submit" className="btn btn-primary" disabled={loading}>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: "100%", padding: "0.68rem 1rem", fontSize: "0.95rem" }}
+            disabled={loading}
+          >
             {loading
-              ? "Authenticating..."
+              ? "Please wait..."
               : mode === "signup"
-                ? "Create Account & Enter Workstation"
-                : "Sign In to Workstation"}
+                ? "Create Account"
+                : "Sign In"}
           </button>
         </form>
 
         <div className="divider-line">or</div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
           {googleClientId ? (
             <div ref={googleBtnRef} style={{ display: "flex", justifyContent: "center" }} />
           ) : null}
 
-          <button type="button" className="btn btn-green" onClick={onGuestEntry}>
-            Quick Judge / Guest Demo Entry →
+          <button
+            type="button"
+            className="btn"
+            style={{ width: "100%", padding: "0.65rem 1rem", fontSize: "0.95rem" }}
+            onClick={onGuestEntry}
+          >
+            Continue as Guest →
           </button>
         </div>
       </section>
+
+      <div className="cover-feature-strip" aria-label="Platform capabilities">
+        {FEATURE_LABELS.map((label, idx) => (
+          <span key={label} style={{ display: "inline-flex", alignItems: "center", gap: "1.25rem" }}>
+            <span>{label}</span>
+            {idx < FEATURE_LABELS.length - 1 && (
+              <span className="cover-feature-dot" aria-hidden="true">
+                ·
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
