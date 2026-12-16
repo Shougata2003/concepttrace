@@ -3,12 +3,14 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
+from app.analyzers.comprehensive_diagnostics import run_comprehensive_diagnostics
 from app.analyzers.concept_detector import extract_code_evidence
 from app.analyzers.multilang_analyzer import SUPPORTED_LANGUAGES, analyze_source_code
 from app.engine.adaptive_engine import AdaptiveEngine
 from app.models.database import get_connection, utc_now_iso
 from app.models.schemas import (
     AnalyzeSubmissionResponse,
+    DiagnosticsRequest,
     EvidenceItemResponse,
     SubmissionCreateRequest,
     SubmissionResponse,
@@ -23,6 +25,14 @@ def _evidence_type_for_concept(concept: str) -> str:
         "loops": "ast_loop",
         "functions": "ast_function",
     }.get(concept, "ast_node")
+
+
+@router.post("/diagnostics")
+def diagnose_code(payload: DiagnosticsRequest) -> dict[str, Any]:
+    return run_comprehensive_diagnostics(
+        source_code=payload.source_code,
+        language=payload.language,
+    )
 
 
 @router.post(
@@ -41,6 +51,7 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
             ),
         )
 
+    diagnostics = run_comprehensive_diagnostics(payload.source_code, language=lang)
     analysis = analyze_source_code(payload.source_code, language=lang)
     if analysis["status"] != "ok":
         raise HTTPException(
@@ -49,6 +60,7 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
                 "status": analysis["status"],
                 "message": analysis["message"],
                 "line": analysis["line"],
+                "diagnostics": diagnostics,
             },
         )
 
@@ -69,6 +81,7 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
         language=lang,
         source_code=payload.source_code,
         created_at=created_at,
+        diagnostics=diagnostics,
     )
 
 

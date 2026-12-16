@@ -3,124 +3,139 @@ import ExecutionSimulator, { CodeStructureSummary } from "../components/Executio
 import StatusBadge from "../components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
 
-function LiveCheckingPipeline({ language, analysis, loading, error }) {
-  const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
+function DiagnosticReportPanel({
+  diagnostics,
+  analysis,
+  onOpenSimulator,
+  onStartProbe,
+  loading,
+}) {
+  if (!diagnostics) {
+    return (
+      <div className="alert-box alert-info">
+        Write or paste your code on the left, select the language, and click{" "}
+        <strong>Check &amp; Analyze Code</strong> to see a full breakdown of what is right,
+        what needs fixing, and its structural summary.
+      </div>
+    );
+  }
 
-  const parseStatus = loading
-    ? "FOLLOWUP_REQUIRED"
-    : error
-      ? "FAIL"
-      : analysis
-        ? "PASS"
-        : "UNTESTED";
-
-  const parseDetail = loading
-    ? `Parsing with ${activeLang.parserLabel}...`
-    : error
-      ? error
-      : analysis
-        ? `Verified via ${activeLang.parserLabel}`
-        : "Ready to validate syntax and AST bounds";
-
-  const evidenceItems = analysis?.evidence || [];
-  const spanSummary = evidenceItems
-    .map((ev) => `${ev.concept} (L${ev.start_line}–L${ev.end_line})`)
-    .join(", ");
-
-  const spanStatus = !analysis
-    ? error
-      ? "FAIL"
-      : "UNTESTED"
-    : evidenceItems.length > 0
-      ? "PASS"
-      : "FOLLOWUP_REQUIRED";
-
-  const bindingTargets = evidenceItems
-    .map((ev) => {
-      const m = ev.metadata || {};
-      if (m.pointer_variable) {
-        return `ptr=${m.pointer_variable}, attr=${m.next_attribute || "next"}`;
-      }
-      if (m.name) {
-        return `fn=${m.name}`;
-      }
-      if (m.loop_type) {
-        return `loop=${m.loop_type}`;
-      }
-      return ev.concept;
-    })
-    .slice(0, 3)
-    .join(" · ");
-
-  const bindingStatus = !analysis
-    ? "UNTESTED"
-    : evidenceItems.length > 0
-      ? "PASS"
-      : "FOLLOWUP_REQUIRED";
+  const isValid = Boolean(diagnostics.is_valid);
+  const whatsRight = diagnostics.whats_right || [];
+  const whatsWrong = diagnostics.whats_wrong || [];
+  const structure = diagnostics.structure_summary;
 
   return (
-    <div className="pipeline-panel" aria-live="polite" aria-label="Live checking pipeline">
-      <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-        Live Deterministic Checking Pipeline ({activeLang.label})
-      </div>
-
-      <div className="pipeline-stage">
+    <div
+      style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}
+      aria-live="polite"
+      aria-label="Code Diagnostic Report"
+    >
+      <div
+        className={`alert-box ${isValid ? "alert-info" : "alert-error"}`}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "0.6rem",
+        }}
+      >
         <div>
-          <strong>1. Static Grammar &amp; AST Parse</strong>
-          <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>{parseDetail}</div>
+          <strong style={{ fontSize: "1rem" }}>
+            Code Diagnostic Report (What&apos;s Right &amp; What&apos;s Wrong)
+          </strong>
+          {structure?.plain_english_summary && (
+            <p style={{ margin: "0.25rem 0 0", fontSize: "0.9rem", color: "var(--text-secondary)" }}>
+              {structure.plain_english_summary}
+            </p>
+          )}
         </div>
         <StatusBadge
-          status={parseStatus}
-          labelOverride={
-            parseStatus === "UNTESTED"
-              ? "Pending"
-              : parseStatus === "FOLLOWUP_REQUIRED"
-                ? "Checking"
-                : undefined
-          }
+          status={isValid ? "CONFIRMED" : "FAIL"}
+          labelOverride={diagnostics.status_label}
         />
       </div>
 
-      <div className="pipeline-stage">
-        <div>
-          <strong>2. Concept &amp; Pointer Span Extraction</strong>
-          <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>
-            {analysis
-              ? spanSummary || "No enabled concepts matched"
-              : "Extracts exact line spans without executing code"}
+      {whatsWrong.length > 0 && (
+        <div
+          className="evidence-item"
+          style={{ borderColor: "var(--accent-red)", background: "rgba(239, 68, 68, 0.08)" }}
+        >
+          <strong style={{ fontSize: "0.94rem", color: "#fca5a5" }}>
+            Issues Found ({whatsWrong.length})
+          </strong>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem", marginTop: "0.55rem" }}>
+            {whatsWrong.map((issue, idx) => (
+              <div
+                key={`${issue.category}-${idx}`}
+                style={{
+                  padding: "0.6rem 0.75rem",
+                  borderRadius: "7px",
+                  border: "1px solid var(--border-strong)",
+                  background: "var(--bg-canvas)",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.45rem" }}>
+                  <strong>
+                    {issue.line ? `Line ${issue.line} · ` : ""}
+                    {issue.category}
+                  </strong>
+                  <StatusBadge
+                    status={issue.severity === "error" ? "FAIL" : "FOLLOWUP_REQUIRED"}
+                    labelOverride={issue.severity.toUpperCase()}
+                  />
+                </div>
+                <p style={{ margin: "0.3rem 0 0.25rem", fontSize: "0.9rem", color: "var(--text-primary)" }}>
+                  {issue.message}
+                </p>
+                <p style={{ margin: 0, fontSize: "0.86rem", color: "#fde68a" }}>
+                  <strong>Fix hint:</strong> {issue.fix_hint}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
-        <StatusBadge
-          status={spanStatus}
-          labelOverride={
-            spanStatus === "UNTESTED"
-              ? "Pending"
-              : spanStatus === "FOLLOWUP_REQUIRED"
-                ? "0 Concepts"
-                : undefined
-          }
-        />
-      </div>
+      )}
 
-      <div className="pipeline-stage">
-        <div>
-          <strong>3. Counterfactual Invariant Binding</strong>
-          <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>
-            {analysis && evidenceItems.length > 0
-              ? bindingTargets
-              : "Binds pointer/loop/function targets for counterfactual probes"}
-          </div>
+      {whatsRight.length > 0 && (
+        <div
+          className="evidence-item"
+          style={{ borderColor: "var(--accent-green)", background: "rgba(16, 185, 129, 0.07)" }}
+        >
+          <strong style={{ fontSize: "0.94rem", color: "#6ee7b7" }}>
+            Verified Checks ({whatsRight.length})
+          </strong>
+          <ul style={{ margin: "0.45rem 0 0", paddingLeft: "1.25rem", fontSize: "0.9rem" }}>
+            {whatsRight.map((item, idx) => (
+              <li key={idx}>{item}</li>
+            ))}
+          </ul>
         </div>
-        <StatusBadge
-          status={bindingStatus}
-          labelOverride={
-            bindingStatus === "UNTESTED"
-              ? "Pending"
-              : bindingStatus === "FOLLOWUP_REQUIRED"
-                ? "No Targets"
-                : undefined
-          }
-        />
+      )}
+
+      {structure && <CodeStructureSummary report={structure} />}
+
+      <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!isValid || loading}
+          onClick={onOpenSimulator}
+        >
+          Open in Step Simulator →
+        </button>
+
+        {analysis && (
+          <button
+            type="button"
+            className="btn btn-green"
+            disabled={!isValid || loading || analysis.detected_concepts.length === 0}
+            onClick={onStartProbe}
+          >
+            Start Adaptive Counterfactual Probe →
+          </button>
+        )}
       </div>
     </div>
   );
@@ -129,18 +144,16 @@ function LiveCheckingPipeline({ language, analysis, loading, error }) {
 export default function Home({
   language,
   onLanguageChange,
-  topicId,
-  onTopicChange,
   studentRef,
   onStudentRefChange,
   sourceCode,
   onSourceCodeChange,
-  onSelectPresetAnswer,
-  activePreset,
+  diagnostics,
   analysis,
   loading,
   error,
-  onSubmitAndAnalyze,
+  onCheckAndAnalyze,
+  onOpenSimulator,
   onStartProbe,
   simulation,
   simLoading,
@@ -161,19 +174,15 @@ export default function Home({
         <CodeEditor
           language={language}
           onLanguageChange={onLanguageChange}
-          topicId={topicId}
-          onTopicChange={onTopicChange}
           sourceCode={sourceCode}
           onChange={onSourceCodeChange}
           evidence={analysis?.evidence || []}
-          onSelectPresetAnswer={onSelectPresetAnswer}
-          activePreset={activePreset}
         />
 
         <section className="panel" aria-labelledby="ast-inspector-heading">
           <div className="panel-header">
             <h2 id="ast-inspector-heading" className="panel-title">
-              1. Submit &amp; AST Inspect ({activeLang.label})
+              1. Check &amp; Analyze Code ({activeLang.label})
             </h2>
             {analysis && (
               <StatusBadge
@@ -196,7 +205,7 @@ export default function Home({
                 htmlFor="student-ref-input"
                 style={{
                   display: "block",
-                  fontSize: "0.82rem",
+                  fontSize: "0.86rem",
                   fontWeight: 700,
                   marginBottom: "0.3rem",
                 }}
@@ -219,9 +228,9 @@ export default function Home({
                 type="button"
                 className="btn btn-primary"
                 disabled={loading || !sourceCode.trim() || !studentRef.trim()}
-                onClick={onSubmitAndAnalyze}
+                onClick={onCheckAndAnalyze}
               >
-                {loading ? "Parsing AST..." : "Submit & Extract AST Evidence"}
+                {loading ? "Checking Code..." : "Check & Analyze Code"}
               </button>
 
               <button
@@ -232,83 +241,16 @@ export default function Home({
               >
                 {simLoading ? "Simulating..." : "Run & Visualize Process"}
               </button>
-
-              {analysis && (
-                <button
-                  type="button"
-                  className="btn btn-green"
-                  disabled={loading || analysis.detected_concepts.length === 0}
-                  onClick={onStartProbe}
-                >
-                  Start Adaptive Counterfactual Probe →
-                </button>
-              )}
             </div>
           </div>
 
-          <LiveCheckingPipeline
-            language={language}
+          <DiagnosticReportPanel
+            diagnostics={diagnostics}
             analysis={analysis}
+            onOpenSimulator={onOpenSimulator}
+            onStartProbe={onStartProbe}
             loading={loading}
-            error={error}
           />
-
-          {simulation?.code_structure_report && (
-            <div style={{ marginBottom: "0.9rem" }}>
-              <CodeStructureSummary report={simulation.code_structure_report} />
-            </div>
-          )}
-
-          {analysis && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-              <div>
-                <div
-                  style={{
-                    fontSize: "0.8rem",
-                    fontWeight: 700,
-                    color: "var(--text-secondary)",
-                    marginBottom: "0.4rem",
-                  }}
-                >
-                  Detected Enabled Concepts ({analysis.detected_concepts.length})
-                </div>
-                {analysis.detected_concepts.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--text-muted)" }}>
-                    No enabled AST concepts detected in this code.
-                  </p>
-                ) : (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem" }}>
-                    {analysis.detected_concepts.map((concept) => (
-                      <StatusBadge key={concept} status="COUNTERFACTUAL" labelOverride={concept} />
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="evidence-list">
-                {analysis.evidence.map((item) => (
-                  <div key={item.id} className="evidence-item">
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "0.5rem",
-                      }}
-                    >
-                      <strong style={{ fontSize: "0.86rem" }}>
-                        {item.concept} · Lines {item.start_line}–{item.end_line}
-                      </strong>
-                      <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-                        Confidence {(item.detector_confidence * 100).toFixed(0)}%
-                      </span>
-                    </div>
-                    <pre>{item.snippet}</pre>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </section>
       </div>
 
@@ -318,7 +260,17 @@ export default function Home({
         </div>
       )}
 
-      <ExecutionSimulator sourceCode={sourceCode} simulation={simulation} />
+      {simulation && (
+        <ExecutionSimulator
+          sourceCode={sourceCode}
+          language={language}
+          onSourceCodeChange={onSourceCodeChange}
+          onLanguageChange={onLanguageChange}
+          onRunSimulation={onRunSimulation}
+          simLoading={simLoading}
+          simulation={simulation}
+        />
+      )}
     </div>
   );
 }

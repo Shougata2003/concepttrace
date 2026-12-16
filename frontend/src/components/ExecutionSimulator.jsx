@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import CodeEditor from "./CodeEditor.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 
 const COLOR_HEX_MAP = {
@@ -18,7 +19,12 @@ function shortBlockTag(step) {
     FUNCTION_CALL: "Call",
     RECURSIVE_CALL: "Recur",
     CONDITION_EVAL: step.condition_result === "FALSE" ? "Cond F" : "Cond T",
-    BODY_EXECUTE: step.process_type === "POINTER_ADVANCE" ? "Ptr" : step.process_type === "CONSOLE_OUTPUT" ? "Print" : "Body",
+    BODY_EXECUTE:
+      step.process_type === "POINTER_ADVANCE"
+        ? "Ptr"
+        : step.process_type === "CONSOLE_OUTPUT"
+          ? "Print"
+          : "Body",
     LOOP_BACK: "Loop",
     RETURN: "Ret",
     TERMINATE: "End",
@@ -60,7 +66,7 @@ function AnimatedLinkedListSvg({ nodes }) {
     >
       <div
         style={{
-          fontSize: "0.78rem",
+          fontSize: "0.84rem",
           fontWeight: 700,
           color: "var(--text-secondary)",
           marginBottom: "0.4rem",
@@ -167,33 +173,93 @@ export function CodeStructureSummary({ report }) {
 
   return (
     <div className="evidence-item" aria-label="Code Structure Report">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.6rem" }}>
-        <strong style={{ fontSize: "0.84rem" }}>Code Structure Report</strong>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "0.5rem",
+          flexWrap: "wrap",
+          marginBottom: "0.6rem",
+        }}
+      >
+        <strong style={{ fontSize: "0.92rem" }}>Code Structure Summary</strong>
         <StatusBadge status="COUNTERFACTUAL" labelOverride={report.topic_classification} />
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.55rem", fontSize: "0.78rem" }}>
-        <div style={{ padding: "0.45rem", borderRadius: "6px", background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)" }}>
-          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>Initializations ({report.initializations?.length || 0})</div>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+          gap: "0.55rem",
+          fontSize: "0.84rem",
+        }}
+      >
+        <div
+          style={{
+            padding: "0.5rem",
+            borderRadius: "6px",
+            background: "var(--bg-panel-alt)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
+            Initializations ({report.initializations?.length || 0})
+          </div>
           {(report.initializations || []).slice(0, 3).map((init, i) => (
-            <div key={i}>L{init.line}: {init.variables.join(", ")}</div>
+            <div key={i}>
+              L{init.line}: {init.variables.join(", ")}
+            </div>
           ))}
         </div>
-        <div style={{ padding: "0.45rem", borderRadius: "6px", background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)" }}>
-          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>Functions ({report.functions?.length || 0})</div>
+        <div
+          style={{
+            padding: "0.5rem",
+            borderRadius: "6px",
+            background: "var(--bg-panel-alt)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
+            Functions ({report.functions?.length || 0})
+          </div>
           {(report.functions || []).slice(0, 3).map((fn, i) => (
-            <div key={i}>{fn.name}() · L{fn.start_line}–L{fn.end_line}</div>
+            <div key={i}>
+              {fn.name}() · L{fn.start_line}–L{fn.end_line}
+            </div>
           ))}
         </div>
-        <div style={{ padding: "0.45rem", borderRadius: "6px", background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)" }}>
-          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>Loops ({report.loops?.length || 0})</div>
+        <div
+          style={{
+            padding: "0.5rem",
+            borderRadius: "6px",
+            background: "var(--bg-panel-alt)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
+            Loops ({report.loops?.length || 0})
+          </div>
           {(report.loops || []).slice(0, 3).map((lp, i) => (
-            <div key={i}>{lp.loop_type} · L{lp.start_line}–L{lp.end_line}</div>
+            <div key={i}>
+              {lp.loop_type} · L{lp.start_line}–L{lp.end_line}
+            </div>
           ))}
         </div>
-        <div style={{ padding: "0.45rem", borderRadius: "6px", background: "var(--bg-panel-alt)", border: "1px solid var(--border-subtle)" }}>
-          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>Conditions ({report.conditions?.length || 0})</div>
+        <div
+          style={{
+            padding: "0.5rem",
+            borderRadius: "6px",
+            background: "var(--bg-panel-alt)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
+            Conditions ({report.conditions?.length || 0})
+          </div>
           {(report.conditions || []).slice(0, 3).map((c, i) => (
-            <div key={i}>L{c.start_line}: {c.expression}</div>
+            <div key={i}>
+              L{c.start_line}: {c.expression}
+            </div>
           ))}
         </div>
       </div>
@@ -201,17 +267,28 @@ export function CodeStructureSummary({ report }) {
   );
 }
 
-export default function ExecutionSimulator({ sourceCode, simulation }) {
+export default function ExecutionSimulator({
+  sourceCode,
+  language = "python",
+  onSourceCodeChange,
+  onLanguageChange,
+  onRunSimulation,
+  simLoading = false,
+  simulation,
+}) {
+  const steps = simulation?.steps || [];
+  const totalSteps = steps.length;
+  const [editMode, setEditMode] = useState(totalSteps === 0);
   const [stepIndex, setStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
 
-  const steps = simulation?.steps || [];
-  const totalSteps = steps.length;
-
   useEffect(() => {
     setStepIndex(0);
     setIsPlaying(false);
+    if ((simulation?.steps?.length || 0) > 0) {
+      setEditMode(false);
+    }
   }, [simulation]);
 
   useEffect(() => {
@@ -250,12 +327,9 @@ export default function ExecutionSimulator({ sourceCode, simulation }) {
     return visited;
   }, [steps, stepIndex]);
 
-  if (!simulation || totalSteps === 0) {
-    return null;
-  }
-
-  const progressPct = totalSteps > 1 ? Math.round((stepIndex / (totalSteps - 1)) * 100) : 100;
-  const isCompleted = stepIndex >= totalSteps - 1;
+  const progressPct =
+    totalSteps > 1 ? Math.round((stepIndex / (totalSteps - 1)) * 100) : totalSteps === 1 ? 100 : 0;
+  const isCompleted = totalSteps > 0 && stepIndex >= totalSteps - 1;
   const varEntries = Object.entries(activeStep?.variables || {});
   const prevVars = prevStep?.variables || {};
   const activeTag = inlineGutterTag(activeStep);
@@ -269,289 +343,370 @@ export default function ExecutionSimulator({ sourceCode, simulation }) {
             <h2 id="live-exec-control-heading" className="panel-title">
               Live Execution Control
             </h2>
-            <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-              Monitor and control code execution step by step ({simulation.language?.toUpperCase()})
+            <p style={{ margin: "0.2rem 0 0", fontSize: "0.88rem", color: "var(--text-secondary)" }}>
+              Monitor, edit, and control code execution step by step ({(simulation?.language || language).toUpperCase()})
             </p>
           </div>
-          <StatusBadge
-            status={isPlaying ? "FOLLOWUP_TRACE" : isCompleted ? "CONFIRMED" : "COUNTERFACTUAL"}
-            labelOverride={isPlaying ? "RUNNING" : isCompleted ? "COMPLETED" : "READY"}
-          />
-        </div>
-
-        <div className="kpi-grid" style={{ marginBottom: "0.9rem" }}>
-          <div className="kpi-card">
-            <div className="kpi-label">SIMULATION STEP</div>
-            <div className="kpi-value">
-              {stepIndex + 1} / {totalSteps}
-            </div>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-label">ACTIVE PROCESS / LINE</div>
-            <div className="kpi-value" style={{ fontSize: "0.96rem" }}>
-              Line {activeStep?.line_number} • {activeStep?.flow_badge || activeStep?.process_label}
-            </div>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-label">EXECUTION PROGRESS</div>
-            <div className="kpi-value">{progressPct}%</div>
-          </div>
-        </div>
-
-        <div className="progress-track" style={{ marginBottom: "0.9rem" }} aria-label={`Execution progress ${progressPct}%`}>
-          <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-        </div>
-
-        <div className="sim-controls" style={{ justifyContent: "space-between" }}>
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                if (!isPlaying && isCompleted) {
-                  setStepIndex(0);
-                }
-                setIsPlaying((p) => !p);
-              }}
-            >
-              {isPlaying ? "⏸ Pause" : "▶ Play"}
-            </button>
-            <button
-              type="button"
-              className="btn"
+              className={`btn ${editMode ? "btn-primary" : ""}`}
               onClick={() => {
                 setIsPlaying(false);
-                setStepIndex((i) => Math.max(0, i - 1));
+                setEditMode((v) => !v);
               }}
-              disabled={stepIndex === 0}
             >
-              ◀ Prev
+              {editMode ? "View Execution Spotlight" : "Edit / Paste Code"}
             </button>
             <button
               type="button"
-              className="btn"
-              onClick={() => {
-                setIsPlaying(false);
-                setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
-              }}
-              disabled={isCompleted}
+              className="btn btn-amber"
+              disabled={simLoading || !sourceCode?.trim()}
+              onClick={() => onRunSimulation?.()}
             >
-              Next Step →
+              {simLoading ? "Simulating..." : "Run / Re-Simulate"}
             </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setIsPlaying(false);
-                setStepIndex(0);
-              }}
-              disabled={stepIndex === 0 && !isPlaying}
-            >
-              ↺ Restart
-            </button>
-          </div>
-
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
-            <label htmlFor="sim-speed-select" style={{ fontSize: "0.8rem", color: "var(--text-secondary)", fontWeight: 600 }}>
-              Speed:
-            </label>
-            <select
-              id="sim-speed-select"
-              className="input-field"
-              value={speed}
-              onChange={(e) => setSpeed(Number(e.target.value))}
-            >
-              <option value={0.5}>0.5x</option>
-              <option value={1}>1x</option>
-              <option value={2}>2x</option>
-            </select>
-          </div>
-        </div>
-      </section>
-
-      {/* Middle Card — Execution Flow Timeline (Gantt-Style Block Chart) */}
-      <section className="panel" aria-labelledby="gantt-timeline-heading">
-        <div className="panel-header">
-          <div>
-            <h2 id="gantt-timeline-heading" className="panel-title">
-              Execution Flow Timeline
-            </h2>
-            <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-              Visual representation of step-by-step execution flow
-            </p>
-          </div>
-          <StatusBadge
-            status={isCompleted ? "CONFIRMED" : "COUNTERFACTUAL"}
-            labelOverride={isCompleted ? "Simulation completed" : `Step ${stepIndex + 1} active`}
-          />
-        </div>
-
-        <div className="gantt-scroll">
-          <div className="gantt-track" role="list" aria-label="Step-by-step execution blocks">
-            {steps.map((step, idx) => {
-              const palette = COLOR_HEX_MAP[step.color_token] || COLOR_HEX_MAP.blue;
-              const isActive = idx === stepIndex;
-              const isFuture = idx > stepIndex;
-              return (
-                <button
-                  key={step.step_number}
-                  type="button"
-                  role="listitem"
-                  className={`gantt-block ${isActive ? "gantt-block-active" : isFuture ? "gantt-block-future" : ""}`}
-                  style={{ background: palette.bg, color: palette.text }}
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setStepIndex(idx);
-                  }}
-                  title={`Step ${step.step_number} (Line ${step.line_number}): ${step.jump_summary}`}
-                >
-                  <span>S{step.step_number}: {shortBlockTag(step)}</span>
-                  <span style={{ fontSize: "0.66rem", opacity: 0.85 }}>
-                    L{step.line_number}{step.next_line_number ? ` → L${step.next_line_number}` : ""}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {activeStep && (
-          <div
-            className="alert-box alert-info"
-            aria-live="polite"
-            style={{
-              marginTop: "0.85rem",
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "0.65rem",
-            }}
-          >
-            <div>
-              <strong>Current Step: {activeStep.step_number}</strong> | Flow:{" "}
-              <span>{activeStep.jump_summary || activeStep.explanation}</span>
-              <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: "0.2rem" }}>
-                {activeStep.explanation}
-              </div>
-            </div>
-            {activeStep.condition_expression && (
+            {totalSteps > 0 && (
               <StatusBadge
-                status={activeStep.condition_result === "TRUE" ? "FOLLOWUP_TRACE" : "MISSES"}
-                labelOverride={`Condition: ${activeStep.condition_expression} → ${activeStep.condition_result}`}
+                status={isPlaying ? "FOLLOWUP_TRACE" : isCompleted ? "CONFIRMED" : "COUNTERFACTUAL"}
+                labelOverride={isPlaying ? "RUNNING" : isCompleted ? "COMPLETED" : "READY"}
               />
             )}
           </div>
+        </div>
+
+        {totalSteps > 0 && (
+          <>
+            <div className="kpi-grid" style={{ marginBottom: "0.9rem" }}>
+              <div className="kpi-card">
+                <div className="kpi-label">SIMULATION STEP</div>
+                <div className="kpi-value">
+                  {stepIndex + 1} / {totalSteps}
+                </div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">ACTIVE LINE &amp; PHASE</div>
+                <div className="kpi-value" style={{ fontSize: "0.98rem" }}>
+                  Line {activeStep?.line_number} • {activeStep?.flow_badge || activeStep?.process_label}
+                </div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">EXECUTION PROGRESS</div>
+                <div className="kpi-value">{progressPct}%</div>
+              </div>
+            </div>
+
+            <div
+              className="progress-track"
+              style={{ marginBottom: "0.9rem" }}
+              aria-label={`Execution progress ${progressPct}%`}
+            >
+              <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+
+            <div className="sim-controls" style={{ justifyContent: "space-between" }}>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setEditMode(false);
+                    if (!isPlaying && isCompleted) {
+                      setStepIndex(0);
+                    }
+                    setIsPlaying((p) => !p);
+                  }}
+                >
+                  {isPlaying ? "⏸ Pause" : "▶ Play"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setEditMode(false);
+                    setStepIndex((i) => Math.max(0, i - 1));
+                  }}
+                  disabled={stepIndex === 0}
+                >
+                  ◀ Prev
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setEditMode(false);
+                    setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
+                  }}
+                  disabled={isCompleted}
+                >
+                  Next Step →
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setStepIndex(0);
+                  }}
+                  disabled={stepIndex === 0 && !isPlaying}
+                >
+                  ↺ Restart
+                </button>
+              </div>
+
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
+                <label
+                  htmlFor="sim-speed-select"
+                  style={{ fontSize: "0.84rem", color: "var(--text-secondary)", fontWeight: 600 }}
+                >
+                  Speed:
+                </label>
+                <select
+                  id="sim-speed-select"
+                  className="input-field"
+                  value={speed}
+                  onChange={(e) => setSpeed(Number(e.target.value))}
+                >
+                  <option value={0.5}>0.5x</option>
+                  <option value={1}>1x</option>
+                  <option value={2}>2x</option>
+                </select>
+              </div>
+            </div>
+          </>
         )}
       </section>
 
-      {/* Bottom Split View — Synchronized Code Spotlight + State & Output Console */}
-      <div className="grid-2">
-        <section className="diff-panel" aria-label="Synchronized code spotlight">
-          <div className="diff-header">Synchronized Code Spotlight</div>
-          {codeLines.map((line, idx) => {
-            const lineNo = idx + 1;
-            const isActive = activeStep?.line_number === lineNo;
-            const isVisited = !isActive && visitedLines.has(lineNo);
-            const lineCls = isActive
-              ? `sim-line-active-${activeStep.color_token}`
-              : isVisited
-                ? "sim-line-visited"
-                : "";
-            return (
-              <div key={`spot-ln-${lineNo}`} className={`diff-line ${lineCls}`}>
-                <span className="diff-line-no">{lineNo}</span>
-                <span>
-                  {line || " "}
-                  {isActive && activeTag && (
-                    <span
-                      className="gutter-flow-tag"
-                      style={{
-                        background: (COLOR_HEX_MAP[activeStep.color_token] || COLOR_HEX_MAP.blue).bg,
-                        color: (COLOR_HEX_MAP[activeStep.color_token] || COLOR_HEX_MAP.blue).text,
-                      }}
-                    >
-                      {activeTag}
+      {/* Editable Code Mode directly inside Simulator */}
+      {(editMode || totalSteps === 0) && (
+        <CodeEditor
+          language={language}
+          onLanguageChange={onLanguageChange}
+          sourceCode={sourceCode}
+          onChange={onSourceCodeChange}
+        />
+      )}
+
+      {/* Middle Card — Execution Flow Timeline (Gantt-Style Block Chart) */}
+      {totalSteps > 0 && (
+        <section className="panel" aria-labelledby="gantt-timeline-heading">
+          <div className="panel-header">
+            <div>
+              <h2 id="gantt-timeline-heading" className="panel-title">
+                Execution Flow Timeline
+              </h2>
+              <p style={{ margin: "0.2rem 0 0", fontSize: "0.86rem", color: "var(--text-secondary)" }}>
+                Visual representation of step-by-step execution flow
+              </p>
+            </div>
+            <StatusBadge
+              status={isCompleted ? "CONFIRMED" : "COUNTERFACTUAL"}
+              labelOverride={isCompleted ? "Simulation completed" : `Step ${stepIndex + 1} active`}
+            />
+          </div>
+
+          <div className="gantt-scroll">
+            <div className="gantt-track" role="list" aria-label="Step-by-step execution blocks">
+              {steps.map((step, idx) => {
+                const palette = COLOR_HEX_MAP[step.color_token] || COLOR_HEX_MAP.blue;
+                const isActive = idx === stepIndex;
+                const isFuture = idx > stepIndex;
+                return (
+                  <button
+                    key={step.step_number}
+                    type="button"
+                    role="listitem"
+                    className={`gantt-block ${isActive ? "gantt-block-active" : isFuture ? "gantt-block-future" : ""}`}
+                    style={{ background: palette.bg, color: palette.text }}
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setEditMode(false);
+                      setStepIndex(idx);
+                    }}
+                    title={`Step ${step.step_number} (Line ${step.line_number}): ${step.jump_summary}`}
+                  >
+                    <span>
+                      S{step.step_number}: {shortBlockTag(step)}
                     </span>
-                  )}
-                </span>
+                    <span style={{ fontSize: "0.68rem", opacity: 0.85 }}>
+                      L{step.line_number}
+                      {step.next_line_number ? ` → L${step.next_line_number}` : ""}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {activeStep && (
+            <div
+              className="alert-box alert-info"
+              aria-live="polite"
+              style={{
+                marginTop: "0.85rem",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "0.65rem",
+              }}
+            >
+              <div>
+                <strong>Current Step: {activeStep.step_number}</strong> | Flow:{" "}
+                <span>{activeStep.jump_summary || activeStep.explanation}</span>
+                <div style={{ fontSize: "0.88rem", color: "var(--text-secondary)", marginTop: "0.25rem" }}>
+                  {activeStep.explanation}
+                </div>
               </div>
-            );
-          })}
-        </section>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-          <div className="evidence-item">
-            <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.4rem" }}>
-              Program Output (stdout)
+              {activeStep.condition_expression && (
+                <StatusBadge
+                  status={activeStep.condition_result === "TRUE" ? "FOLLOWUP_TRACE" : "MISSES"}
+                  labelOverride={`Condition: ${activeStep.condition_expression} → ${activeStep.condition_result}`}
+                />
+              )}
             </div>
-            <pre className="stdout-terminal" aria-live="polite">
-              {activeStep?.stdout_snapshot || "(no output yet at this step)"}
-            </pre>
-            <div style={{ marginTop: "0.4rem", fontSize: "0.76rem", color: "var(--text-muted)" }}>
-              Final output: <code>{JSON.stringify(simulation.final_output)}</code>
-            </div>
-          </div>
-
-          <div className="evidence-item">
-            <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.4rem" }}>
-              Live Variables &amp; Call Stack
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.55rem" }}>
-              {(activeStep?.call_stack || []).map((frame, i) => (
-                <code
-                  key={`${frame}-${i}`}
-                  style={{
-                    padding: "0.22rem 0.45rem",
-                    borderRadius: "5px",
-                    background: "var(--bg-panel-alt)",
-                    border: "1px solid var(--border-subtle)",
-                    fontSize: "0.76rem",
-                  }}
-                >
-                  {frame}
-                </code>
-              ))}
-            </div>
-
-            {varEntries.length === 0 ? (
-              <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                No local variables in scope yet.
-              </span>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Variable</th>
-                    <th>Value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {varEntries.map(([name, val]) => {
-                    const changed = prevStep !== null && prevVars[name] !== val;
-                    return (
-                      <tr key={name} className={changed ? "var-changed" : undefined}>
-                        <td>
-                          <code>{name}</code>
-                        </td>
-                        <td>
-                          <code>{val}</code>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-
-          {activeStep?.linked_list_nodes?.length > 0 && (
-            <AnimatedLinkedListSvg nodes={activeStep.linked_list_nodes} />
           )}
+        </section>
+      )}
 
-          <CodeStructureSummary report={simulation.code_structure_report} />
+      {/* Bottom Split View — Synchronized Code Spotlight + State & Output Console */}
+      {totalSteps > 0 && !editMode && (
+        <div className="grid-2">
+          <section className="diff-panel" aria-label="Synchronized code spotlight">
+            <div className="diff-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>Synchronized Code Spotlight</span>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
+                onClick={() => {
+                  setIsPlaying(false);
+                  setEditMode(true);
+                }}
+              >
+                Edit Code
+              </button>
+            </div>
+            {codeLines.map((line, idx) => {
+              const lineNo = idx + 1;
+              const isActive = activeStep?.line_number === lineNo;
+              const isVisited = !isActive && visitedLines.has(lineNo);
+              const lineCls = isActive
+                ? `sim-line-active-${activeStep.color_token}`
+                : isVisited
+                  ? "sim-line-visited"
+                  : "";
+              return (
+                <div key={`spot-ln-${lineNo}`} className={`diff-line ${lineCls}`}>
+                  <span className="diff-line-no">{lineNo}</span>
+                  <span>
+                    {line || " "}
+                    {isActive && activeTag && (
+                      <span
+                        className="gutter-flow-tag"
+                        style={{
+                          background: (COLOR_HEX_MAP[activeStep.color_token] || COLOR_HEX_MAP.blue).bg,
+                          color: (COLOR_HEX_MAP[activeStep.color_token] || COLOR_HEX_MAP.blue).text,
+                        }}
+                      >
+                        {activeTag}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </section>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+            <div className="evidence-item">
+              <div
+                style={{
+                  fontSize: "0.86rem",
+                  fontWeight: 700,
+                  color: "var(--text-secondary)",
+                  marginBottom: "0.4rem",
+                }}
+              >
+                Program Output (stdout)
+              </div>
+              <pre className="stdout-terminal" aria-live="polite">
+                {activeStep?.stdout_snapshot || "(no output yet at this step)"}
+              </pre>
+              <div style={{ marginTop: "0.4rem", fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                Final output: <code>{JSON.stringify(simulation.final_output)}</code>
+              </div>
+            </div>
+
+            <div className="evidence-item">
+              <div
+                style={{
+                  fontSize: "0.86rem",
+                  fontWeight: 700,
+                  color: "var(--text-secondary)",
+                  marginBottom: "0.4rem",
+                }}
+              >
+                Live Variables &amp; Call Stack
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.55rem" }}>
+                {(activeStep?.call_stack || []).map((frame, i) => (
+                  <code
+                    key={`${frame}-${i}`}
+                    style={{
+                      padding: "0.22rem 0.45rem",
+                      borderRadius: "5px",
+                      background: "var(--bg-panel-alt)",
+                      border: "1px solid var(--border-subtle)",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    {frame}
+                  </code>
+                ))}
+              </div>
+
+              {varEntries.length === 0 ? (
+                <span style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
+                  No local variables in scope yet.
+                </span>
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Variable</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {varEntries.map(([name, val]) => {
+                      const changed = prevStep !== null && prevVars[name] !== val;
+                      return (
+                        <tr key={name} className={changed ? "var-changed" : undefined}>
+                          <td>
+                            <code>{name}</code>
+                          </td>
+                          <td>
+                            <code>{val}</code>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {activeStep?.linked_list_nodes?.length > 0 && (
+              <AnimatedLinkedListSvg nodes={activeStep.linked_list_nodes} />
+            )}
+
+            <CodeStructureSummary report={simulation.code_structure_report} />
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

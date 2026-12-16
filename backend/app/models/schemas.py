@@ -15,6 +15,12 @@ class SubmissionResponse(BaseModel):
     language: str
     source_code: str
     created_at: str
+    diagnostics: dict[str, Any] | None = None
+
+
+class DiagnosticsRequest(BaseModel):
+    source_code: str
+    language: str = "python"
 
 
 class EvidenceItemResponse(BaseModel):

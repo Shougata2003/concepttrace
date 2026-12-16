@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import BenchmarkModal from "./components/BenchmarkModal.jsx";
 import ExecutionSimulator from "./components/ExecutionSimulator.jsx";
 import StatusBadge from "./components/StatusBadge.jsx";
-import { LANGUAGE_MAP, LANGUAGE_PRESETS, getTopicCode } from "./data/languagePresets.js";
+import { LANGUAGE_MAP } from "./data/languagePresets.js";
 import Assessment from "./pages/Assessment.jsx";
 import EntryAuthPage from "./pages/EntryAuthPage.jsx";
 import Home from "./pages/Home.jsx";
@@ -11,6 +11,7 @@ import {
   analyzeSubmission,
   checkHealth,
   createSubmission,
+  diagnoseCode,
   getBenchmark,
   getCurrentUser,
   getReport,
@@ -21,12 +22,6 @@ import {
 } from "./services/api.js";
 
 const SESSION_STORAGE_KEY = "concepttrace_session";
-
-function buildInitialCodeMap() {
-  return Object.fromEntries(
-    LANGUAGE_PRESETS.map((preset) => [preset.id, preset.linkedListCode])
-  );
-}
 
 function loadStoredSession() {
   try {
@@ -55,16 +50,15 @@ export default function App() {
   const [healthStatus, setHealthStatus] = useState("offline");
 
   const [language, setLanguage] = useState("python");
-  const [topicId, setTopicId] = useState("linked_list");
-  const [codeByLanguage, setCodeByLanguage] = useState(() => buildInitialCodeMap());
+  // Blank-first workspace: never pre-fill sample code or overwrite user code on language switches.
+  const [sourceCode, setSourceCode] = useState("");
 
   const [studentRef, setStudentRef] = useState(() => {
     const initial = loadStoredSession();
     return initial?.user?.email || initial?.user?.full_name || "demo_student_01";
   });
-  const [activePreset, setActivePreset] = useState(null);
-  const [presetAnswer, setPresetAnswer] = useState("");
 
+  const [diagnostics, setDiagnostics] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [assessmentId, setAssessmentId] = useState(null);
   const [activeQuestion, setActiveQuestion] = useState(null);
@@ -87,8 +81,6 @@ export default function App() {
   const [benchmarkData, setBenchmarkData] = useState(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState(null);
-
-  const sourceCode = codeByLanguage[language] ?? getTopicCode(language, topicId);
 
   useEffect(() => {
     let active = true;
@@ -136,9 +128,9 @@ export default function App() {
   }, []);
 
   const handleLanguageChange = useCallback((nextLang) => {
+    // Preserve typed/pasted sourceCode when switching languages.
     setLanguage(nextLang);
-    setActivePreset(null);
-    setPresetAnswer("");
+    setDiagnostics(null);
     setAnalysis(null);
     setAssessmentId(null);
     setActiveQuestion(null);
@@ -151,16 +143,13 @@ export default function App() {
     setError(null);
   }, []);
 
-  const handleSourceCodeChange = useCallback(
-    (newCode) => {
-      setCodeByLanguage((prev) => ({ ...prev, [language]: newCode }));
-      setActivePreset(null);
-      setSimulation(null);
-      setSimError(null);
-      setError(null);
-    },
-    [language]
-  );
+  const handleSourceCodeChange = useCallback((newCode) => {
+    setSourceCode(newCode);
+    setDiagnostics(null);
+    setSimulation(null);
+    setSimError(null);
+    setError(null);
+  }, []);
 
   const handleAuthenticated = useCallback((authResponse) => {
     const nextSession = {
@@ -198,6 +187,7 @@ export default function App() {
     setSession(null);
     saveStoredSession(null);
     setActiveView("studio");
+    setDiagnostics(null);
     setAnalysis(null);
     setAssessmentId(null);
     setActiveQuestion(null);
@@ -223,16 +213,19 @@ export default function App() {
     }
   }, []);
 
-  const handleSelectPresetAnswer = useCallback((presetKey, answerText) => {
-    setActivePreset(presetKey);
-    setPresetAnswer(answerText);
-    setAnswer(answerText);
-  }, []);
-
-  const handleSubmitAndAnalyze = useCallback(async () => {
+  const handleCheckAndAnalyze = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      const diag = await diagnoseCode(sourceCode, language);
+      setDiagnostics(diag);
+
+      if (!diag.is_valid) {
+        setAnalysis(null);
+        setAssessmentId(null);
+        return;
+      }
+
       const sub = await createSubmission({
         student_ref: studentRef.trim(),
         language,
@@ -247,7 +240,11 @@ export default function App() {
       setTurnHistory([]);
       setReport(null);
     } catch (err) {
-      setError(err.message);
+      if (err.detail?.diagnostics) {
+        setDiagnostics(err.detail.diagnostics);
+      } else {
+        setError(err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -255,16 +252,26 @@ export default function App() {
 
   const handleRunSimulation = useCallback(
     async (switchToSimulatorView = false) => {
+      if (!sourceCode.trim()) {
+        setSimError("Please write or paste code before running the Step Simulator.");
+        return;
+      }
       setSimLoading(true);
       setSimError(null);
       try {
         const simResult = await simulateCode(sourceCode, language);
         setSimulation(simResult);
+        if (simResult.diagnostics) {
+          setDiagnostics(simResult.diagnostics);
+        }
         if (switchToSimulatorView) {
           setActiveView("simulator");
         }
       } catch (err) {
         setSimError(err.message);
+        if (err.detail?.diagnostics) {
+          setDiagnostics(err.detail.diagnostics);
+        }
         setSimulation(null);
       } finally {
         setSimLoading(false);
@@ -282,14 +289,14 @@ export default function App() {
     try {
       const q1 = await startAssessment(assessmentId);
       setActiveQuestion(q1);
-      setAnswer(presetAnswer || "");
+      setAnswer("");
       setActiveView("probe");
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [assessmentId, presetAnswer]);
+  }, [assessmentId]);
 
   const loadReport = useCallback(
     async (targetAssessmentId = assessmentId) => {
@@ -373,6 +380,7 @@ export default function App() {
 
   const handleReset = useCallback(() => {
     setActiveView("studio");
+    setDiagnostics(null);
     setAnalysis(null);
     setAssessmentId(null);
     setActiveQuestion(null);
@@ -417,7 +425,7 @@ export default function App() {
                   borderRadius: "8px",
                   border: "1px solid var(--border-strong)",
                   background: "var(--bg-canvas)",
-                  fontSize: "0.82rem",
+                  fontSize: "0.84rem",
                 }}
               >
                 <strong>{session.user.full_name}</strong>
@@ -467,10 +475,9 @@ export default function App() {
                 className="sidebar-nav-item"
                 aria-current={activeView === "simulator" ? "page" : undefined}
                 onClick={() => {
+                  setActiveView("simulator");
                   if (!simulation && sourceCode.trim()) {
-                    handleRunSimulation(true);
-                  } else {
-                    setActiveView("simulator");
+                    handleRunSimulation(false);
                   }
                 }}
               >
@@ -525,18 +532,16 @@ export default function App() {
               <Home
                 language={language}
                 onLanguageChange={handleLanguageChange}
-                topicId={topicId}
-                onTopicChange={setTopicId}
                 studentRef={studentRef}
                 onStudentRefChange={setStudentRef}
                 sourceCode={sourceCode}
                 onSourceCodeChange={handleSourceCodeChange}
-                onSelectPresetAnswer={handleSelectPresetAnswer}
-                activePreset={activePreset}
+                diagnostics={diagnostics}
                 analysis={analysis}
                 loading={loading}
                 error={error}
-                onSubmitAndAnalyze={handleSubmitAndAnalyze}
+                onCheckAndAnalyze={handleCheckAndAnalyze}
+                onOpenSimulator={() => handleRunSimulation(true)}
                 onStartProbe={handleStartProbe}
                 simulation={simulation}
                 simLoading={simLoading}
@@ -547,21 +552,21 @@ export default function App() {
 
             {activeView === "simulator" && (
               <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "0.75rem",
+                  }}
+                >
                   <button
                     type="button"
                     className="btn"
                     onClick={() => setActiveView("studio")}
                   >
                     ← Back to Code Studio
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-amber"
-                    disabled={simLoading || !sourceCode.trim()}
-                    onClick={() => handleRunSimulation(false)}
-                  >
-                    {simLoading ? "Simulating..." : "Re-Run Step Simulation"}
                   </button>
                 </div>
 
@@ -571,13 +576,15 @@ export default function App() {
                   </div>
                 )}
 
-                {simulation ? (
-                  <ExecutionSimulator sourceCode={sourceCode} simulation={simulation} />
-                ) : (
-                  <div className="panel">
-                    Click <strong>Re-Run Step Simulation</strong> to trace execution step by step.
-                  </div>
-                )}
+                <ExecutionSimulator
+                  sourceCode={sourceCode}
+                  language={language}
+                  onSourceCodeChange={handleSourceCodeChange}
+                  onLanguageChange={handleLanguageChange}
+                  onRunSimulation={() => handleRunSimulation(false)}
+                  simLoading={simLoading}
+                  simulation={simulation}
+                />
               </div>
             )}
 

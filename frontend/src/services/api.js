@@ -154,3 +154,10 @@ export function simulateCode(sourceCode, language = "python") {
     body: JSON.stringify({ source_code: sourceCode, language }),
   });
 }
+
+export function diagnoseCode(sourceCode, language = "python") {
+  return request("/diagnostics", {
+    method: "POST",
+    body: JSON.stringify({ source_code: sourceCode, language }),
+  });
+}

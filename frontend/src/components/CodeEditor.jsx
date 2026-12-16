@@ -1,27 +1,16 @@
-import { useMemo } from "react";
-import {
-  LANGUAGE_MAP,
-  LANGUAGE_PRESETS,
-  TOPIC_PRESETS,
-  getTopicCode,
-} from "../data/languagePresets.js";
-
-export const LINKED_LIST_SAMPLE_CODE = LANGUAGE_MAP.python.linkedListCode;
-export const STUDENT_A_PRESET_ANSWER = LANGUAGE_MAP.python.studentAAnswer;
-export const STUDENT_B_PRESET_ANSWER = LANGUAGE_MAP.python.studentBAnswer;
+import { useMemo, useRef, useState } from "react";
+import { LANGUAGE_MAP, LANGUAGE_PRESETS } from "../data/languagePresets.js";
 
 export default function CodeEditor({
   language = "python",
   onLanguageChange,
-  topicId = "linked_list",
-  onTopicChange,
   sourceCode,
   onChange,
   evidence = [],
-  onSelectPresetAnswer,
-  activePreset,
 }) {
   const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
+  const textareaRef = useRef(null);
+  const [clipboardMsg, setClipboardMsg] = useState(null);
 
   const lines = useMemo(() => {
     const split = (sourceCode || "").split("\n");
@@ -38,18 +27,49 @@ export default function CodeEditor({
     return set;
   }, [evidence]);
 
+  const handlePaste = async () => {
+    setClipboardMsg(null);
+    try {
+      if (navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          onChange(text);
+          setClipboardMsg("Pasted from clipboard.");
+          return;
+        }
+      }
+    } catch {
+      // Clipboard read denied; focus textarea so Ctrl+V works immediately.
+    }
+    textareaRef.current?.focus();
+    setClipboardMsg("Focus placed in editor — press Ctrl+V (Cmd+V) to paste.");
+  };
+
+  const handleCopy = async () => {
+    setClipboardMsg(null);
+    if (!sourceCode) {
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(sourceCode);
+      setClipboardMsg("Copied code to clipboard.");
+    } catch {
+      setClipboardMsg("Unable to copy automatically — select text in editor to copy.");
+    }
+  };
+
   return (
     <section className="panel" aria-labelledby="code-editor-heading">
       <div className="panel-header">
         <h2 id="code-editor-heading" className="panel-title">
           {activeLang.label} Source Workspace
         </h2>
-        <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+        <span style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}>
           {lines.length} line(s) · {activeLang.parserLabel}
         </span>
       </div>
 
-      {/* Prominent Language Selector Bar */}
+      {/* Language Selector Bar */}
       <div
         className="language-bar"
         role="tablist"
@@ -69,57 +89,39 @@ export default function CodeEditor({
         ))}
       </div>
 
-      {/* Multi-Topic Starter Library */}
-      <div className="preset-toolbar" role="group" aria-label="Algorithm topic starters">
-        {TOPIC_PRESETS.map((topic) => (
-          <button
-            key={topic.id}
-            type="button"
-            className={`btn ${topicId === topic.id ? "btn-primary" : ""}`}
-            style={{ padding: "0.32rem 0.65rem", fontSize: "0.78rem" }}
-            onClick={() => {
-              onTopicChange?.(topic.id);
-              onChange(getTopicCode(language, topic.id));
-            }}
-          >
-            {topic.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="preset-toolbar" role="group" aria-label="Demo presets">
+      {/* Crisp Clipboard & Clear Toolbar */}
+      <div className="preset-toolbar" role="group" aria-label="Editor clipboard controls">
+        <button type="button" className="btn" onClick={handlePaste}>
+          Paste Code
+        </button>
         <button
           type="button"
           className="btn"
-          onClick={() => {
-            onTopicChange?.("linked_list");
-            onChange(activeLang.linkedListCode);
-          }}
+          disabled={!sourceCode}
+          onClick={handleCopy}
         >
-          Load Linked-List Sample
+          Copy Code
         </button>
         <button
           type="button"
-          className={`btn ${activePreset === "student_a" ? "btn-green" : ""}`}
+          className="btn"
+          disabled={!sourceCode}
           onClick={() => {
-            onTopicChange?.("linked_list");
-            onChange(activeLang.linkedListCode);
-            onSelectPresetAnswer?.("student_a", activeLang.studentAAnswer);
+            onChange("");
+            setClipboardMsg(null);
+            textareaRef.current?.focus();
           }}
         >
-          Preset: Student A (Deep Reasoner)
+          Clear
         </button>
-        <button
-          type="button"
-          className={`btn ${activePreset === "student_b" ? "btn-amber" : ""}`}
-          onClick={() => {
-            onTopicChange?.("linked_list");
-            onChange(activeLang.linkedListCode);
-            onSelectPresetAnswer?.("student_b", activeLang.studentBAnswer);
-          }}
-        >
-          Preset: Student B (Surface Gap)
-        </button>
+        {clipboardMsg && (
+          <span
+            role="status"
+            style={{ fontSize: "0.8rem", color: "var(--accent-blue)", alignSelf: "center" }}
+          >
+            {clipboardMsg}
+          </span>
+        )}
       </div>
 
       <div className="code-editor-shell">
@@ -153,12 +155,13 @@ export default function CodeEditor({
             {activeLang.label} source code
           </label>
           <textarea
+            ref={textareaRef}
             id="python-source-editor"
             className="code-textarea"
             spellCheck={false}
             value={sourceCode}
             onChange={(e) => onChange(e.target.value)}
-            placeholder={`Paste ${activeLang.label} code or pick a topic preset...`}
+            placeholder="Write or paste your code here (Python, C, C++, Java, JavaScript, Rust, Go, or TypeScript)..."
           />
         </div>
       </div>

@@ -28,8 +28,19 @@ body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  line-height: 1.5;
+  font-size: 15.5px;
+  line-height: 1.65;
   -webkit-font-smoothing: antialiased;
+}
+
+textarea,
+pre,
+code,
+.code-textarea,
+.diff-panel,
+.line-gutter {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 
 button,
@@ -302,10 +313,11 @@ textarea {
 
 .code-editor-grid {
   display: grid;
-  grid-template-columns: 3.2rem 1fr;
+  grid-template-columns: 3.4rem 1fr;
   font-family: var(--font-mono);
-  font-size: 0.86rem;
-  line-height: 1.55;
+  font-size: 0.95rem;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
 }
 
 .line-gutter {
@@ -331,15 +343,16 @@ textarea {
 
 .code-textarea {
   width: 100%;
-  min-height: 290px;
+  min-height: 310px;
   resize: vertical;
   border: none;
   background: transparent;
-  color: var(--text-primary);
+  color: #f8fafc;
   padding: 0.75rem 0.9rem;
   font-family: var(--font-mono);
-  font-size: 0.86rem;
-  line-height: 1.55;
+  font-size: 0.95rem;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
   tab-size: 4;
 }
 
@@ -353,8 +366,10 @@ textarea {
   background: var(--bg-canvas);
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 0.82rem;
-  line-height: 1.5;
+  font-size: 0.95rem;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
+  color: #f8fafc;
 }
 
 .diff-header {
