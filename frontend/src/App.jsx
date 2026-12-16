@@ -3,6 +3,7 @@ import BenchmarkModal from "./components/BenchmarkModal.jsx";
 import { LINKED_LIST_SAMPLE_CODE } from "./components/CodeEditor.jsx";
 import StatusBadge from "./components/StatusBadge.jsx";
 import Assessment from "./pages/Assessment.jsx";
+import EntryAuthPage from "./pages/EntryAuthPage.jsx";
 import Home from "./pages/Home.jsx";
 import Report from "./pages/Report.jsx";
 import {
@@ -10,17 +11,45 @@ import {
   checkHealth,
   createSubmission,
   getBenchmark,
+  getCurrentUser,
   getReport,
   reviewEvent,
   startAssessment,
   submitAnswer,
 } from "./services/api.js";
 
+const SESSION_STORAGE_KEY = "concepttrace_session";
+
+function loadStoredSession() {
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSession(session) {
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage quota errors in restricted browser contexts.
+  }
+}
+
 export default function App() {
+  const [session, setSession] = useState(() => loadStoredSession());
   const [step, setStep] = useState(1);
   const [healthStatus, setHealthStatus] = useState("offline");
 
-  const [studentRef, setStudentRef] = useState("demo_student_01");
+  const [studentRef, setStudentRef] = useState(() => {
+    const initial = loadStoredSession();
+    return initial?.user?.email || initial?.user?.full_name || "demo_student_01";
+  });
   const [sourceCode, setSourceCode] = useState(LINKED_LIST_SAMPLE_CODE);
   const [activePreset, setActivePreset] = useState(null);
   const [presetAnswer, setPresetAnswer] = useState("");
@@ -60,6 +89,79 @@ export default function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    if (!session?.access_token || session?.isGuest) {
+      return undefined;
+    }
+    let active = true;
+    getCurrentUser(session.access_token)
+      .then((user) => {
+        if (!active) {
+          return;
+        }
+        const updated = { ...session, user };
+        setSession(updated);
+        saveStoredSession(updated);
+      })
+      .catch(() => {
+        if (active) {
+          setSession(null);
+          saveStoredSession(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+    // Verify persisted token once on initial mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleAuthenticated = useCallback((authResponse) => {
+    const nextSession = {
+      access_token: authResponse.access_token,
+      user: authResponse.user,
+      isGuest: false,
+    };
+    setSession(nextSession);
+    saveStoredSession(nextSession);
+    setStudentRef(authResponse.user.email || authResponse.user.full_name);
+    setStep(1);
+    setError(null);
+  }, []);
+
+  const handleGuestEntry = useCallback(() => {
+    const guestSession = {
+      access_token: null,
+      user: {
+        full_name: "Guest Judge",
+        email: "judge_demo@concepttrace.local",
+        role: "educator",
+        auth_provider: "guest",
+        email_verified: false,
+      },
+      isGuest: true,
+    };
+    setSession(guestSession);
+    saveStoredSession(guestSession);
+    setStudentRef("demo_student_01");
+    setStep(1);
+    setError(null);
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setSession(null);
+    saveStoredSession(null);
+    setStep(1);
+    setAnalysis(null);
+    setAssessmentId(null);
+    setActiveQuestion(null);
+    setLastFeedback(null);
+    setAssessmentCompleted(false);
+    setTurnHistory([]);
+    setReport(null);
+    setError(null);
   }, []);
 
   const handleOpenBenchmark = useCallback(async () => {
@@ -215,6 +317,8 @@ export default function App() {
     setError(null);
   }, []);
 
+  const isEntered = Boolean(session?.user);
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -235,90 +339,131 @@ export default function App() {
           <button type="button" className="btn btn-primary" onClick={handleOpenBenchmark}>
             Method A vs. B Benchmark
           </button>
+
+          {isEntered && (
+            <>
+              <div
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.45rem",
+                  padding: "0.28rem 0.65rem",
+                  borderRadius: "8px",
+                  border: "1px solid var(--border-strong)",
+                  background: "var(--bg-canvas)",
+                  fontSize: "0.82rem",
+                }}
+              >
+                <strong>{session.user.full_name}</strong>
+                {session.user.email_verified ? (
+                  <StatusBadge status="CONFIRMED" labelOverride="Verified Email" />
+                ) : (
+                  <StatusBadge
+                    status="COUNTERFACTUAL"
+                    labelOverride={session.isGuest ? "Guest Demo" : session.user.role}
+                  />
+                )}
+              </div>
+              <button type="button" className="btn" onClick={handleSignOut}>
+                Sign Out
+              </button>
+            </>
+          )}
         </div>
       </header>
 
-      <nav className="stepper-bar" aria-label="Assessment workflow steps">
-        <button
-          type="button"
-          className="step-pill"
-          aria-current={step === 1 ? "step" : undefined}
-          onClick={() => setStep(1)}
-        >
-          1. Submit &amp; AST Inspect
-        </button>
-        <button
-          type="button"
-          className="step-pill"
-          aria-current={step === 2 ? "step" : undefined}
-          disabled={!assessmentId}
-          onClick={() => {
-            if (activeQuestion || assessmentCompleted) {
-              setStep(2);
-            } else {
-              handleStartProbe();
-            }
-          }}
-        >
-          2. Adaptive Counterfactual Probe
-        </button>
-        <button
-          type="button"
-          className="step-pill"
-          aria-current={step === 3 ? "step" : undefined}
-          disabled={!assessmentId}
-          onClick={() => loadReport(assessmentId)}
-        >
-          3. Auditable Evidence Report
-        </button>
-      </nav>
+      {isEntered && (
+        <nav className="stepper-bar" aria-label="Assessment workflow steps">
+          <button
+            type="button"
+            className="step-pill"
+            aria-current={step === 1 ? "step" : undefined}
+            onClick={() => setStep(1)}
+          >
+            1. Submit &amp; AST Inspect
+          </button>
+          <button
+            type="button"
+            className="step-pill"
+            aria-current={step === 2 ? "step" : undefined}
+            disabled={!assessmentId}
+            onClick={() => {
+              if (activeQuestion || assessmentCompleted) {
+                setStep(2);
+              } else {
+                handleStartProbe();
+              }
+            }}
+          >
+            2. Adaptive Counterfactual Probe
+          </button>
+          <button
+            type="button"
+            className="step-pill"
+            aria-current={step === 3 ? "step" : undefined}
+            disabled={!assessmentId}
+            onClick={() => loadReport(assessmentId)}
+          >
+            3. Auditable Evidence Report
+          </button>
+        </nav>
+      )}
 
       <main className="main-container">
-        {step === 1 && (
-          <Home
-            studentRef={studentRef}
-            onStudentRefChange={setStudentRef}
-            sourceCode={sourceCode}
-            onSourceCodeChange={(val) => {
-              setSourceCode(val);
-              setActivePreset(null);
-            }}
-            onSelectPresetAnswer={handleSelectPresetAnswer}
-            activePreset={activePreset}
-            analysis={analysis}
-            loading={loading}
-            error={error}
-            onSubmitAndAnalyze={handleSubmitAndAnalyze}
-            onStartProbe={handleStartProbe}
+        {!isEntered ? (
+          <EntryAuthPage
+            onAuthenticated={handleAuthenticated}
+            onGuestEntry={handleGuestEntry}
           />
-        )}
+        ) : (
+          <>
+            {step === 1 && (
+              <Home
+                studentRef={studentRef}
+                onStudentRefChange={setStudentRef}
+                sourceCode={sourceCode}
+                onSourceCodeChange={(val) => {
+                  setSourceCode(val);
+                  setActivePreset(null);
+                }}
+                onSelectPresetAnswer={handleSelectPresetAnswer}
+                activePreset={activePreset}
+                analysis={analysis}
+                loading={loading}
+                error={error}
+                onSubmitAndAnalyze={handleSubmitAndAnalyze}
+                onStartProbe={handleStartProbe}
+              />
+            )}
 
-        {step === 2 && (
-          <Assessment
-            assessmentId={assessmentId}
-            activeQuestion={activeQuestion}
-            answer={answer}
-            onAnswerChange={setAnswer}
-            onSubmitAnswer={handleSubmitAnswer}
-            submitting={loading}
-            lastFeedback={lastFeedback}
-            assessmentCompleted={assessmentCompleted}
-            turnHistory={turnHistory}
-            error={error}
-            onViewReport={() => loadReport(assessmentId)}
-          />
-        )}
+            {step === 2 && (
+              <Assessment
+                assessmentId={assessmentId}
+                activeQuestion={activeQuestion}
+                answer={answer}
+                onAnswerChange={setAnswer}
+                onSubmitAnswer={handleSubmitAnswer}
+                submitting={loading}
+                lastFeedback={lastFeedback}
+                assessmentCompleted={assessmentCompleted}
+                turnHistory={turnHistory}
+                error={error}
+                onViewReport={() => loadReport(assessmentId)}
+              />
+            )}
 
-        {step === 3 && (
-          <Report
-            report={report}
-            loading={loading}
-            error={error}
-            onRefresh={() => loadReport(assessmentId)}
-            onReviewEvent={handleReviewEvent}
-            reviewingEventId={reviewingEventId}
-            onBackToStart={handleReset}
-          />
+            {step === 3 && (
+              <Report
+                report={report}
+                loading={loading}
+                error={error}
+                onRefresh={() => loadReport(assessmentId)}
+                onReviewEvent={handleReviewEvent}
+                reviewingEventId={reviewingEventId}
+                onBackToStart={handleReset}
+              />
+            )}
+          </>
         )}
       </main>
 

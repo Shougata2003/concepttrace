@@ -117,3 +117,33 @@ export function reviewEvent(eventId, educatorReviewStatus) {
 export function getBenchmark() {
   return request("/benchmark", { method: "GET" });
 }
+
+export function signUp({ full_name, email, password, role = "student" }) {
+  return request("/auth/signup", {
+    method: "POST",
+    body: JSON.stringify({ full_name, email, password, role }),
+  });
+}
+
+export function signIn({ email, password }) {
+  return request("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function googleSignIn({ credential, role = "student" }) {
+  return request("/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ credential, role }),
+  });
+}
+
+export function getCurrentUser(token) {
+  return request("/auth/me", {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+}

@@ -3,3 +3,5 @@ uvicorn[standard]
 pydantic>=2.0
 pytest
 httpx
+google-auth>=2.29.0
+requests>=2.31.0

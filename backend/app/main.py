@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.assessments import router as assessments_router
+from app.api.auth import router as auth_router
 from app.api.reports import router as reports_router
 from app.api.submissions import router as submissions_router
 from app.models.database import init_db
@@ -26,10 +27,11 @@ DEFAULT_ALLOWED_ORIGINS: Final[list[str]] = [
 ]
 CONTENT_SECURITY_POLICY: Final[str] = (
     "default-src 'self'; "
-    "script-src 'self'; "
-    "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; "
-    "connect-src 'self' http://localhost:8000; "
+    "script-src 'self' https://accounts.google.com; "
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com; "
+    "img-src 'self' data: https://*.googleusercontent.com; "
+    "connect-src 'self' http://localhost:8000 https://accounts.google.com; "
+    "frame-src https://accounts.google.com; "
     "frame-ancestors 'none';"
 )
 _WRITE_ANSWER_PATH_RE: Final[re.Pattern[str]] = re.compile(
@@ -138,6 +140,7 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+app.include_router(auth_router, prefix="/api")
 app.include_router(submissions_router, prefix="/api")
 app.include_router(assessments_router, prefix="/api")
 app.include_router(reports_router, prefix="/api")

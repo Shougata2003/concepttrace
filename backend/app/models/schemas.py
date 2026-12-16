@@ -90,3 +90,35 @@ class BenchmarkResponse(BaseModel):
     methodology_note: str
     metrics: dict[str, Any]
     cases: list[dict[str, Any]]
+
+
+class SignUpRequest(BaseModel):
+    full_name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    role: Literal["student", "educator"] = "student"
+
+
+class SignInRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(min_length=1)
+    role: Literal["student", "educator"] = "student"
+
+
+class UserProfile(BaseModel):
+    id: int
+    full_name: str
+    email: str
+    role: Literal["student", "educator"]
+    auth_provider: Literal["local", "google"]
+    email_verified: bool
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserProfile
