@@ -1,0 +1,119 @@
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000/api").replace(
+  /\/+$/,
+  ""
+);
+
+export class ApiError extends Error {
+  constructor(message, status, detail = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function extractErrorMessage(payload, status) {
+  if (!payload) {
+    return `Request failed with status ${status}`;
+  }
+  const { detail } = payload;
+  if (typeof detail === "string") {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => item?.msg || JSON.stringify(item))
+      .join("; ");
+  }
+  if (detail && typeof detail === "object") {
+    if (detail.message) {
+      return detail.line
+        ? `${detail.message} (line ${detail.line})`
+        : detail.message;
+    }
+    return JSON.stringify(detail);
+  }
+  if (typeof payload.message === "string") {
+    return payload.message;
+  }
+  return `Request failed with status ${status}`;
+}
+
+async function request(path, options = {}) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+
+  const text = await response.text();
+  let payload = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = { detail: text };
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      extractErrorMessage(payload, response.status),
+      response.status,
+      payload?.detail ?? payload
+    );
+  }
+
+  return payload;
+}
+
+export function checkHealth() {
+  return request("/health", { method: "GET" });
+}
+
+export function createSubmission({ student_ref, language = "python", source_code }) {
+  return request("/submissions", {
+    method: "POST",
+    body: JSON.stringify({ student_ref, language, source_code }),
+  });
+}
+
+export function getSubmission(submissionId) {
+  return request(`/submissions/${submissionId}`, { method: "GET" });
+}
+
+export function analyzeSubmission(submissionId) {
+  return request(`/submissions/${submissionId}/analyze`, {
+    method: "POST",
+  });
+}
+
+export function startAssessment(assessmentId) {
+  return request(`/assessments/${assessmentId}/start`, {
+    method: "POST",
+  });
+}
+
+export function submitAnswer(assessmentId, { event_id, answer }) {
+  return request(`/assessments/${assessmentId}/answer`, {
+    method: "POST",
+    body: JSON.stringify({ event_id, answer }),
+  });
+}
+
+export function getReport(assessmentId) {
+  return request(`/reports/${assessmentId}`, { method: "GET" });
+}
+
+export function reviewEvent(eventId, educatorReviewStatus) {
+  return request(`/events/${eventId}/review`, {
+    method: "PATCH",
+    body: JSON.stringify({ educator_review_status: educatorReviewStatus }),
+  });
+}
+
+export function getBenchmark() {
+  return request("/benchmark", { method: "GET" });
+}
