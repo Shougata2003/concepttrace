@@ -44,7 +44,7 @@ def test_signup_duplicate_email_and_login_flow(client: TestClient) -> None:
     assert data["user"]["email"] == "aanya@example.edu"
     assert data["user"]["role"] == "student"
     assert data["user"]["auth_provider"] == "local"
-    assert data["user"]["email_verified"] is False
+    assert data["user"]["email_verified"] is True
 
     # Duplicate email rejected with 409.
     dup_resp = client.post(
@@ -159,3 +159,44 @@ def test_google_auth_requires_config_and_verifies_mocked_id_token(
             json={"credential": "bad-google-jwt", "role": "student"},
         )
         assert bad_resp.status_code == 401
+
+
+def test_auth_config_reflects_google_client_id(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    disabled_resp = client.get("/api/auth/config")
+    assert disabled_resp.status_code == 200
+    assert disabled_resp.json() == {
+        "google_client_id": "",
+        "google_enabled": False,
+    }
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "  demo-client.apps.googleusercontent.com  ")
+    enabled_resp = client.get("/api/auth/config")
+    assert enabled_resp.status_code == 200
+    assert enabled_resp.json() == {
+        "google_client_id": "demo-client.apps.googleusercontent.com",
+        "google_enabled": True,
+    }
+
+
+def test_signup_field_level_validation(client: TestClient) -> None:
+    resp = client.post(
+        "/api/auth/signup",
+        json={
+            "full_name": "A",
+            "email": "not-an-email",
+            "password": "short",
+            "role": "student",
+        },
+    )
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert isinstance(detail, list)
+    fields = {item["loc"][-1]: item["msg"] for item in detail}
+    assert "full_name" in fields
+    assert "email" in fields
+    assert "password" in fields
+    assert "8" in fields["password"]

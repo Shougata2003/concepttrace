@@ -447,6 +447,24 @@ textarea {
   color: #fef3c7;
 }
 
+.alert-success {
+  border-color: var(--accent-green);
+  background: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+}
+
+.password-input-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+
+.password-toggle-btn {
+  flex-shrink: 0;
+  min-width: 4.4rem;
+  font-size: 0.8rem;
+}
+
 .evidence-list {
   display: flex;
   flex-direction: column;

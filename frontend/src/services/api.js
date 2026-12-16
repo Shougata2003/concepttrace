@@ -118,6 +118,10 @@ export function getBenchmark() {
   return request("/benchmark", { method: "GET" });
 }
 
+export function getAuthConfig() {
+  return request("/auth/config", { method: "GET" });
+}
+
 export function signUp({ full_name, email, password, role = "student" }) {
   return request("/auth/signup", {
     method: "POST",

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { googleSignIn, signIn, signUp } from "../services/api.js";
+import { getAuthConfig, googleSignIn, signIn, signUp } from "../services/api.js";
 
 const SUPPORTED_LANGUAGES = [
   { name: "Python", live: true },
@@ -32,18 +32,77 @@ const AST_GUARANTEES = [
   },
 ];
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function getPasswordStrengthHint(password) {
+  if (!password) {
+    return {
+      text: "Minimum 8 characters",
+      color: "var(--text-muted)",
+    };
+  }
+  if (password.length < 8) {
+    const remaining = 8 - password.length;
+    return {
+      text: `Minimum 8 characters (${remaining} more character${remaining === 1 ? "" : "s"} needed)`,
+      color: "#fcd34d",
+    };
+  }
+  if (password.length < 12) {
+    return {
+      text: "Meets minimum 8 characters — good length",
+      color: "#7dd3fc",
+    };
+  }
+  return {
+    text: `Strong password length (${password.length} characters)`,
+    color: "#6ee7b7",
+  };
+}
+
 export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
   const [mode, setMode] = useState("signin");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState("student");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [googleNotice, setGoogleNotice] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
+
+  const buildGoogleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
+  const [googleClientId, setGoogleClientId] = useState(buildGoogleClientId);
 
   const googleBtnRef = useRef(null);
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        window.clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (buildGoogleClientId) {
+      return undefined;
+    }
+    let active = true;
+    getAuthConfig()
+      .then((cfg) => {
+        if (active && cfg?.google_enabled && cfg?.google_client_id) {
+          setGoogleClientId(String(cfg.google_client_id).trim());
+        }
+      })
+      .catch(() => {
+        // Keep Google button omitted when backend auth config cannot be reached.
+      });
+    return () => {
+      active = false;
+    };
+  }, [buildGoogleClientId]);
 
   useEffect(() => {
     if (!googleClientId || !googleBtnRef.current) {
@@ -64,12 +123,16 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
           }
           setLoading(true);
           setError(null);
+          setSuccessMessage(null);
           try {
             const auth = await googleSignIn({
               credential: response.credential,
               role,
             });
-            onAuthenticated(auth);
+            setSuccessMessage("Google sign-in verified. Entering workstation...");
+            redirectTimerRef.current = window.setTimeout(() => {
+              onAuthenticated(auth);
+            }, 300);
           } catch (err) {
             setError(err.message);
           } finally {
@@ -93,6 +156,17 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
       };
     }
 
+    const existingScript = document.querySelector(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+    if (existingScript) {
+      existingScript.addEventListener("load", renderGoogleButton);
+      return () => {
+        cancelled = true;
+        existingScript.removeEventListener("load", renderGoogleButton);
+      };
+    }
+
     const script = document.createElement("script");
     script.src = "https://accounts.google.com/gsi/client";
     script.async = true;
@@ -105,12 +179,38 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
     };
   }, [googleClientId, role, onAuthenticated]);
 
+  const validateClientForm = () => {
+    const trimmedEmail = email.trim();
+    if (mode === "signup") {
+      const trimmedName = fullName.trim();
+      if (trimmedName.length < 2 || trimmedName.length > 80) {
+        return "Full name must be between 2 and 80 characters.";
+      }
+    }
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      return "Please provide a valid email address.";
+    }
+    if (mode === "signup" && password.length < 8) {
+      return "Password must be at least 8 characters long.";
+    }
+    if (!password) {
+      return "Please enter your password.";
+    }
+    return null;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
     setError(null);
-    setGoogleNotice(null);
+    setSuccessMessage(null);
 
+    const validationError = validateClientForm();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setLoading(true);
     try {
       const auth =
         mode === "signup"
@@ -124,13 +224,22 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
               email: email.trim(),
               password,
             });
-      onAuthenticated(auth);
+      setSuccessMessage(
+        mode === "signup"
+          ? "Account created! Entering ConceptTrace workstation..."
+          : "Signed in! Entering ConceptTrace workstation..."
+      );
+      redirectTimerRef.current = window.setTimeout(() => {
+        onAuthenticated(auth);
+      }, 300);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
   };
+
+  const strengthHint = getPasswordStrengthHint(password);
 
   return (
     <div className="entry-grid">
@@ -151,19 +260,17 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
 
         <div style={{ marginBottom: "1.15rem" }}>
           <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.45rem" }}>
-            Supported Languages (V1 AST Engine + Roadmap)
+            Supported Languages (Static AST &amp; CST Engine)
           </div>
           <div className="lang-strip" aria-label="Supported programming languages">
             {SUPPORTED_LANGUAGES.map((lang) => (
               <span
                 key={lang.name}
                 className={`lang-chip ${lang.live ? "lang-chip-active" : ""}`}
-                title={lang.live ? "Live static AST engine in V1" : "Planned language target"}
+                title="Live static syntax and concept analyzer"
               >
                 <span>{lang.name}</span>
-                <span style={{ fontSize: "0.68rem", opacity: 0.85 }}>
-                  {lang.live ? "LIVE" : "SOON"}
-                </span>
+                <span style={{ fontSize: "0.68rem", opacity: 0.85 }}>LIVE</span>
               </span>
             ))}
           </div>
@@ -205,6 +312,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
             onClick={() => {
               setMode("signin");
               setError(null);
+              setSuccessMessage(null);
             }}
           >
             Sign In
@@ -217,6 +325,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
             onClick={() => {
               setMode("signup");
               setError(null);
+              setSuccessMessage(null);
             }}
           >
             Create Account
@@ -229,7 +338,13 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        {successMessage && (
+          <div className="alert-box alert-success" role="status" style={{ marginBottom: "0.85rem" }}>
+            {successMessage}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           {mode === "signup" && (
             <div>
               <label
@@ -246,6 +361,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Aanya Sharma"
+                maxLength={80}
                 required
               />
             </div>
@@ -275,19 +391,44 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
               htmlFor="auth-password"
               style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.3rem" }}
             >
-              Password {mode === "signup" ? "(min 8 characters)" : ""}
+              Password
             </label>
-            <input
-              id="auth-password"
-              type="password"
-              className="input-field"
-              style={{ width: "100%" }}
-              minLength={mode === "signup" ? 8 : 1}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-            />
+            <div className="password-input-row">
+              <input
+                id="auth-password"
+                type={showPassword ? "text" : "password"}
+                className="input-field"
+                style={{ width: "100%", flex: 1 }}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                aria-describedby={mode === "signup" ? "password-strength-hint" : undefined}
+                required
+              />
+              <button
+                type="button"
+                className="btn password-toggle-btn"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((prev) => !prev)}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            {mode === "signup" && (
+              <div
+                id="password-strength-hint"
+                aria-live="polite"
+                style={{
+                  marginTop: "0.35rem",
+                  fontSize: "0.78rem",
+                  fontWeight: 600,
+                  color: strengthHint.color,
+                }}
+              >
+                {strengthHint.text}
+              </div>
+            )}
           </div>
 
           {mode === "signup" && (
@@ -330,25 +471,7 @@ export default function EntryAuthPage({ onAuthenticated, onGuestEntry }) {
         <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
           {googleClientId ? (
             <div ref={googleBtnRef} style={{ display: "flex", justifyContent: "center" }} />
-          ) : (
-            <button
-              type="button"
-              className="btn"
-              onClick={() =>
-                setGoogleNotice(
-                  "Google Sign-In requires VITE_GOOGLE_CLIENT_ID on the frontend and GOOGLE_CLIENT_ID on the backend. Use Email Sign-In or Quick Judge / Guest Demo Entry below."
-                )
-              }
-            >
-              Continue with Google
-            </button>
-          )}
-
-          {googleNotice && (
-            <div className="alert-box alert-amber" role="status">
-              {googleNotice}
-            </div>
-          )}
+          ) : null}
 
           <button type="button" className="btn btn-green" onClick={onGuestEntry}>
             Quick Judge / Guest Demo Entry →

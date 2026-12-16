@@ -8,12 +8,14 @@ from app.core.auth import (
     GoogleAuthNotConfiguredError,
     create_access_token,
     get_current_user,
+    get_google_auth_config,
     hash_password,
     verify_google_id_token,
     verify_password,
 )
 from app.models.database import get_connection, utc_now_iso
 from app.models.schemas import (
+    AuthConfigResponse,
     AuthResponse,
     GoogleAuthRequest,
     SignInRequest,
@@ -28,7 +30,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 def _normalize_email(email: str) -> str:
     cleaned = email.strip().lower()
-    if not _EMAIL_RE.match(cleaned):
+    if not _EMAIL_RE.match(cleaned) or len(cleaned) > 254:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Please provide a valid email address.",
@@ -47,14 +49,55 @@ def _row_to_user_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+@router.get("/config", response_model=AuthConfigResponse)
+def auth_config() -> AuthConfigResponse:
+    """Expose non-secret runtime OAuth availability to the frontend."""
+    return AuthConfigResponse(**get_google_auth_config())
+
+
 @router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def sign_up(payload: SignUpRequest) -> AuthResponse:
-    email = _normalize_email(payload.email)
     full_name = payload.full_name.strip()
-    if not full_name:
+    email = payload.email.strip().lower()
+    field_errors: list[dict[str, Any]] = []
+
+    if len(full_name) < 2 or len(full_name) > 80:
+        field_errors.append(
+            {
+                "loc": ["body", "full_name"],
+                "msg": "Full name must be between 2 and 80 characters.",
+                "type": "value_error",
+            }
+        )
+    if not _EMAIL_RE.match(email) or len(email) > 254:
+        field_errors.append(
+            {
+                "loc": ["body", "email"],
+                "msg": "Please provide a valid email address.",
+                "type": "value_error",
+            }
+        )
+    if len(payload.password) < 8:
+        field_errors.append(
+            {
+                "loc": ["body", "password"],
+                "msg": "Password must be at least 8 characters long.",
+                "type": "value_error",
+            }
+        )
+    elif len(payload.password) > 128:
+        field_errors.append(
+            {
+                "loc": ["body", "password"],
+                "msg": "Password cannot exceed 128 characters.",
+                "type": "value_error",
+            }
+        )
+
+    if field_errors:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Full name cannot be blank.",
+            detail=field_errors,
         )
 
     password_hash = hash_password(payload.password)
@@ -79,7 +122,7 @@ def sign_up(payload: SignUpRequest) -> AuthResponse:
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (full_name, email, password_hash, "local", None, payload.role, 0, created_at),
+            (full_name, email, password_hash, "local", None, payload.role, 1, created_at),
         )
         user_id = int(cursor.lastrowid)
 
@@ -89,7 +132,7 @@ def sign_up(payload: SignUpRequest) -> AuthResponse:
         "email": email,
         "role": payload.role,
         "auth_provider": "local",
-        "email_verified": False,
+        "email_verified": True,
     }
     token = create_access_token(user)
     return AuthResponse(access_token=token, user=UserProfile(**user))

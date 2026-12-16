@@ -115,9 +115,18 @@ def decode_access_token(token: str) -> dict[str, Any]:
     return payload
 
 
+def get_google_auth_config() -> dict[str, Any]:
+    """Return public runtime Google Sign-In client configuration."""
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    return {
+        "google_client_id": client_id,
+        "google_enabled": bool(client_id),
+    }
+
+
 def verify_google_id_token(credential: str) -> dict[str, Any]:
     """Verify a Google Identity Services ID token against GOOGLE_CLIENT_ID."""
-    client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    client_id = get_google_auth_config()["google_client_id"]
     if not client_id:
         raise GoogleAuthNotConfiguredError(
             "Google Sign-In is not configured on this server. "
