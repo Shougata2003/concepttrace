@@ -54,6 +54,12 @@ def test_health_and_submission_validation_and_404s(client: TestClient) -> None:
     assert get_resp.status_code == 200
     assert get_resp.json()["student_ref"] == "stu_1"
 
+    # Unknown API route must return 404 even when SPA fallback is mounted.
+    assert client.get("/api/nonexistent").status_code == 404
+    root_resp = client.get("/")
+    assert root_resp.status_code == 200
+    assert "text/html" in root_resp.headers["content-type"]
+
     # Unknown IDs return 404.
     assert client.get("/api/submissions/99999").status_code == 404
     assert client.post("/api/submissions/99999/analyze").status_code == 404
