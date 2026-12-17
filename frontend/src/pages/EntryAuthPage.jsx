@@ -34,9 +34,9 @@ const VISUAL_PILLARS = [
   {
     id: "simulate",
     accentCls: "pillar-accent-amber",
-    kicker: "03 · Simulate",
+    kicker: "03 · Simulate (Python)",
     title: "Line-by-Line Trace",
-    body: "Watch call frames expand, loops iterate, DP tables transition, and stdout update safely.",
+    body: "Trace Python call frames, loops, recursion unwinding, DP tables, and stdout safely.",
     chipLeft: "DP State Transition",
     chipRight: "L6 → L7",
   },
@@ -83,17 +83,17 @@ const PREVIEW_STAGES = [
   },
   {
     id: "simulate",
-    label: "3. Simulate",
-    heading: "Call Frames, Variables & Stdout",
-    badge: "OVERRIDE · Dynamic Dispatch",
+    label: "3. Simulate (PY)",
+    heading: "Call Frames, Variables & Stdout (Python)",
+    badge: "RECURSION · Call Unwinding",
     bullets: [
-      "Active Line 12: `salary = basicSalary + allowance` sets `salary = 40000`.",
-      "Call stack: `Main.main()` (waiting) → `PermanentEmployee.calculateSalary()` (active).",
-      "Control-flow tag explicitly highlights polymorphic override resolution.",
+      "Active Line 4: `sum_n(3)` expands to `3 + sum_n(2)` down to base case `sum_n(0) = 0`.",
+      "Call frames show live unwinding (`sum_n(2) = 2 + 1 = 3`, `sum_n(3) = 3 + 3 = 6`).",
+      "Stdout updates deterministically (`Total = 6`) with zero eval/exec or subprocesses.",
     ],
-    language: "java",
-    code: `class PermanentEmployee extends Employee {\n    int basicSalary = 30000;\n    int allowance = 10000;\n    @Override\n    void calculateSalary() {\n        salary = basicSalary + allowance;\n        System.out.println("Permanent Employee Salary: " + salary);\n    }\n}`,
-    consoleLine: "stdout> Permanent Employee Salary: 40000",
+    language: "python",
+    code: `def sum_n(k):\n    if k <= 0:\n        return 0\n    return k + sum_n(k - 1)\n\nresult = sum_n(3)\nprint(f"Total = {result}")`,
+    consoleLine: "stdout> Total = 6",
   },
   {
     id: "probe",
@@ -131,8 +131,8 @@ const OUTCOME_HIGHLIGHTS = [
     body: "Static AST/CST parsing and complexity checks across 8 languages with zero arbitrary code execution.",
   },
   {
-    title: "Transparent Execution Stepper",
-    body: "Inspect exact line jumps, recursion unwinding, DP table transitions, and optional stdin binding.",
+    title: "Transparent Python Stepper",
+    body: "Trace Python line jumps, recursion unwinding, DP table transitions, and optional stdin binding.",
   },
   {
     title: "Line-Backed Proof Reports",
@@ -186,7 +186,7 @@ export default function EntryAuthPage({ onOpenAuthModal, onGuestEntry }) {
         </h2>
 
         <p className="landing-hero-subtitle">
-          Multi-language static diagnostics, complexity optimization, step-by-step execution, and line-backed reasoning verification.
+          8-language static diagnostics and complexity optimization, Python step-by-step execution tracing, and line-backed reasoning verification.
         </p>
 
         <div className="landing-cta-row">

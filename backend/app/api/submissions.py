@@ -83,7 +83,12 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
     )
     simulation_summary = {
         "status": sim_result.get("status", "ok"),
+        "execution_supported": bool(sim_result.get("execution_supported", True)),
+        "supported_execution_languages": sim_result.get("supported_execution_languages", ["python"]),
+        "status_message": sim_result.get("status_message", ""),
+        "detected_topic": sim_result.get("detected_topic"),
         "final_output": sim_result.get("final_output", ""),
+        "stdout_snapshot": sim_result.get("stdout_snapshot", sim_result.get("final_output", "")),
         "total_steps": sim_result.get("total_steps", 0),
         "truncated": bool(sim_result.get("truncated", False)),
         "incomplete_output": bool(sim_result.get("incomplete_output", False)),

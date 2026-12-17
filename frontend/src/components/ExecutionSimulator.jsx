@@ -398,9 +398,17 @@ export default function ExecutionSimulator({
   simulation,
   issues = [],
   evidence = [],
+  onJumpToOptimize,
+  onJumpToProbe,
+  hasPreparedProbe = false,
 }) {
+  const activeLang = String(simulation?.language || language || "python").toLowerCase();
+  const isStaticOnly =
+    activeLang !== "python" ||
+    simulation?.status === "static_only" ||
+    simulation?.execution_supported === false;
   const steps = Array.isArray(simulation?.steps) ? simulation.steps : [];
-  const totalSteps = steps.length;
+  const totalSteps = isStaticOnly ? 0 : steps.length;
   const [editMode, setEditMode] = useState(totalSteps === 0);
   const [stepIndex, setStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -544,28 +552,100 @@ export default function ExecutionSimulator({
           </div>
 
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className={`btn ${editMode ? "btn-primary" : ""}`}
-              onClick={() => {
-                setIsPlaying(false);
-                setEditMode((v) => !v);
-              }}
-            >
-              {editMode ? "View Two-Column Trace" : "Edit / Paste Code"}
-            </button>
+            {!isStaticOnly && (
+              <button
+                type="button"
+                className={`btn ${editMode ? "btn-primary" : ""}`}
+                onClick={() => {
+                  setIsPlaying(false);
+                  setEditMode((v) => !v);
+                }}
+              >
+                {editMode ? "View Two-Column Trace" : "Edit / Paste Code"}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-amber"
               disabled={simLoading || !sourceCode?.trim()}
               onClick={() => onRunSimulation?.()}
             >
-              {simLoading ? "Simulating..." : "Run / Re-Simulate"}
+              {simLoading
+                ? (isStaticOnly ? "Checking..." : "Simulating...")
+                : (isStaticOnly ? "Run Static Check" : "Run / Re-Simulate")}
             </button>
           </div>
         </div>
 
-        {(editMode || totalSteps === 0) ? (
+        {isStaticOnly ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
+            <div className="alert-box alert-info" role="status" style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                <strong>Static Analysis Mode ({activeLang.toUpperCase()})</strong>
+                <StatusBadge status="COUNTERFACTUAL" labelOverride="Static Analysis Only" />
+              </div>
+              <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--text-secondary)", lineHeight: 1.55 }}>
+                {simulation?.status_message ||
+                  `Static syntax diagnostics, Topic/DSA classification, Big-O complexity estimates, optimization suggestions, Logic Probes, and 5-step Evidence Proof reports are available for ${activeLang.toUpperCase()}. Live line-by-line execution and console output tracing are scoped to Python.`}
+              </p>
+              <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap" }}>
+                {onJumpToOptimize && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={onJumpToOptimize}
+                  >
+                    View Optimize &amp; Big-O →
+                  </button>
+                )}
+                {onJumpToProbe && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={onJumpToProbe}
+                  >
+                    {hasPreparedProbe ? "Start Logic Probe →" : "Open Code Studio & Analyze →"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {simulation?.code_structure_report && (
+              <CodeStructureSummary report={simulation.code_structure_report} />
+            )}
+
+            {sourceCode?.trim() && (
+              <div className="sim-pane" aria-label="Static Code Preview">
+                <div className="sim-pane-header">
+                  <span>Source Preview ({activeLang.toUpperCase()})</span>
+                  <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                    {codeLines.length} lines · Read-only static parse
+                  </span>
+                </div>
+                <div className="sim-code-body">
+                  {codeLines.map((line, idx) => {
+                    const lineNo = idx + 1;
+                    const lineTokens = tokenLines[idx] || [];
+                    return (
+                      <div key={lineNo} className="sim-code-line">
+                        <span className="diff-line-no">{lineNo}</span>
+                        <span>
+                          {lineTokens.length > 0
+                            ? lineTokens.map((tok, ti) => (
+                                <span key={ti} className={`tok-${tok.type}`}>
+                                  {tok.text}
+                                </span>
+                              ))
+                            : line || " "}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (editMode || totalSteps === 0) ? (
           <CodeEditor
             language={language}
             onLanguageChange={onLanguageChange}
