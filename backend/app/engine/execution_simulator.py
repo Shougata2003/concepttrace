@@ -5,6 +5,7 @@ from typing import Any, Final
 from app.analyzers.multilang_analyzer import analyze_source_code, extract_multilang_evidence
 
 MAX_SIMULATION_STEPS: Final[int] = 250
+MAX_INTERNAL_OPS: Final[int] = 2500
 MAX_SIM_CALL_DEPTH: Final[int] = 25
 MAX_RECURSION_TRACE_DEPTH: Final[int] = 12
 
@@ -176,9 +177,9 @@ def _format_display_value(val: Any, *, for_var: bool = False) -> str:
     if val is None:
         return "None"
     if isinstance(val, list):
-        return "[" + ", ".join(_format_display_value(v, for_var=for_var) for v in val[:8]) + ("]" if len(val) <= 8 else ", ...]")
+        return "[" + ", ".join(_format_display_value(v, for_var=for_var) for v in val[:16]) + ("]" if len(val) <= 16 else ", ...]")
     if isinstance(val, tuple):
-        return "(" + ", ".join(_format_display_value(v, for_var=for_var) for v in val[:8]) + ")"
+        return "(" + ", ".join(_format_display_value(v, for_var=for_var) for v in val[:16]) + ")"
     if isinstance(val, str):
         return repr(val) if for_var else val
     return str(val)
@@ -196,9 +197,9 @@ def _format_value(val: Any) -> str:
     if isinstance(val, _SimFunction):
         return f"<fn {val.node.name}>"
     if isinstance(val, list):
-        return "[" + ", ".join(_format_value(v) for v in val[:8]) + ("]" if len(val) <= 8 else ", ...]")
+        return "[" + ", ".join(_format_value(v) for v in val[:16]) + ("]" if len(val) <= 16 else ", ...]")
     if isinstance(val, tuple):
-        return "(" + ", ".join(_format_value(v) for v in val[:8]) + ")"
+        return "(" + ", ".join(_format_value(v) for v in val[:16]) + ")"
     return repr(val)
 
 
@@ -339,7 +340,7 @@ _EXPR_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
         | === | !== | == | != | <= | >= | && | \|\| | //
         | \d+\.\d+ | \d+
         | [A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*
-        | [+\-*/%()<>!]
+        | [+\-*/%()\[\]<>!,]
     )
     """,
     re.VERBOSE,
@@ -540,10 +541,69 @@ class _SafeExprEvaluator:
                 self._consume()
             return val
 
+        if tok == "[":
+            self._consume()
+            items: list[Any] = []
+            while self._peek() is not None and self._peek() != "]":
+                items.append(self._parse_or())
+                if self._peek() == ",":
+                    self._consume()
+                else:
+                    break
+            if self._peek() == "]":
+                self._consume()
+            return self._parse_postfix("list", items)
+
+        if tok == "sizeof" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1] == "(":
+            self._consume()  # sizeof
+            self._consume()  # (
+            type_sizes = {
+                "char": 1,
+                "short": 2,
+                "int": 4,
+                "float": 4,
+                "long": 8,
+                "double": 8,
+                "size_t": 8,
+            }
+            if self._peek() in type_sizes and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1] in {")", "*"}:
+                tname = self._consume()
+                if self._peek() == "*":
+                    self._consume()
+                if self._peek() == ")":
+                    self._consume()
+                return type_sizes[tname]
+            inner_val = self._parse_or()
+            if self._peek() == ")":
+                self._consume()
+            if isinstance(inner_val, _MissingValue):
+                return inner_val
+            if isinstance(inner_val, list):
+                return max(0, len(inner_val)) * 4
+            if isinstance(inner_val, str):
+                return len(inner_val)
+            return 4
+
+        if tok == "len" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1] == "(":
+            self._consume()  # len
+            self._consume()  # (
+            inner_val = self._parse_or()
+            if self._peek() == ")":
+                self._consume()
+            if isinstance(inner_val, _MissingValue):
+                return inner_val
+            if isinstance(inner_val, (list, tuple, str, dict)):
+                return len(inner_val)
+            raise _SimStaticError(
+                "Invalid len() Argument",
+                f"Cannot compute `len()` on `{_format_display_value(inner_val)}`.",
+                "Pass a list, array, slice, or string to `len()`.",
+            )
+
         self._consume()
         if (tok.startswith('"') and tok.endswith('"')) or (tok.startswith("'") and tok.endswith("'")):
             inner = _unescape_literal(tok[1:-1])
-            return inner
+            return self._parse_postfix("str", inner)
         if re.fullmatch(r"\d+", tok):
             return int(tok)
         if re.fullmatch(r"\d+\.\d+", tok):
@@ -558,6 +618,12 @@ class _SafeExprEvaluator:
             parts = tok.split(".")
             cur_obj: Any = self.env.get(parts[0])
             for attr in parts[1:]:
+                if isinstance(cur_obj, (list, tuple, str)) and attr in {"length", "len", "size"}:
+                    if self._peek() == "(" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1] == ")":
+                        self._consume()
+                        self._consume()
+                    cur_obj = len(cur_obj)
+                    continue
                 if isinstance(cur_obj, _CstObjectRef):
                     cur_obj = cur_obj.fields.get(attr, _MissingValue((tok,), reason="uninitialized"))
                 elif isinstance(cur_obj, _SimInstance):
@@ -566,14 +632,53 @@ class _SafeExprEvaluator:
                     cur_obj = cur_obj.get(attr, _MissingValue((tok,), reason="uninitialized"))
                 else:
                     return _MissingValue((tok,), reason="uninitialized")
-            return cur_obj
+            return self._parse_postfix(tok, cur_obj)
         if tok in self.awaiting_vars:
-            return _MissingValue((tok,), reason="awaiting_input")
+            return self._parse_postfix(tok, _MissingValue((tok,), reason="awaiting_input"))
         if tok in self.uninit_vars:
-            return _MissingValue((tok,), reason="uninitialized")
+            return self._parse_postfix(tok, _MissingValue((tok,), reason="uninitialized"))
         if tok in self.env:
-            return self.env[tok]
-        return _MissingValue((tok,), reason="uninitialized")
+            return self._parse_postfix(tok, self.env[tok])
+        return self._parse_postfix(tok, _MissingValue((tok,), reason="uninitialized"))
+
+    def _parse_postfix(self, base_name: str, val: Any) -> Any:
+        while self._peek() == "[":
+            self._consume()  # '['
+            idx = self._parse_or()
+            if self._peek() == "]":
+                self._consume()
+            if isinstance(val, _MissingValue):
+                return val
+            if isinstance(idx, _MissingValue):
+                return idx
+            if not isinstance(val, (list, tuple, str, dict)):
+                raise _SimStaticError(
+                    "Invalid Index Target",
+                    f"Cannot index `{base_name}` because it holds `{_format_display_value(val)}`.",
+                    f"Ensure `{base_name}` is an array, list, or indexable collection.",
+                )
+            if isinstance(val, dict):
+                val = val.get(idx, _MissingValue((f"{base_name}[{idx}]",), reason="uninitialized"))
+                continue
+            if not isinstance(idx, int) or idx < 0 or idx >= len(val):
+                raise _SimStaticError(
+                    "Index Out of Bounds",
+                    f"Index `{idx}` is out of bounds for `{base_name}` (length {len(val)}).",
+                    f"Keep index `{idx}` within `0` to `{max(0, len(val) - 1)}`.",
+                )
+            val = val[idx]
+        return val
+
+
+def _ensure_initialized_value(val: Any) -> None:
+    """Prevent internal uninitialized sentinels from leaking into stdout."""
+    if isinstance(val, _MissingValue) and val.reason == "uninitialized":
+        names = ", ".join(val.vars_needed) or "value"
+        raise _SimStaticError(
+            "Uninitialized Variable Read",
+            f"Variable `{names}` is read before being initialized.",
+            f"Assign a value to `{names}` before using or printing it.",
+        )
 
 
 def _combine_missing(left: Any, right: Any) -> _MissingValue | None:
@@ -588,6 +693,7 @@ def _combine_missing(left: Any, right: Any) -> _MissingValue | None:
 
 def _format_c_specifier(spec: str, val: Any) -> str:
     """Format a single value against a C/Go printf specifier safely."""
+    _ensure_initialized_value(val)
     if isinstance(val, _MissingValue):
         return val.placeholder_text()
     conv = spec[-1]
@@ -676,14 +782,16 @@ def _extract_multilang_print(
             pieces: list[str] = []
             for a in args:
                 val = evaluator.eval(a)
+                _ensure_initialized_value(val)
                 if isinstance(val, _MissingValue):
                     missing.append(val)
                     pieces.append(val.placeholder_text())
                 else:
-                    pieces.append(str(val))
+                    pieces.append(_format_display_value(val))
             return "".join(pieces), missing
 
         first_val = evaluator.eval(args[0])
+        _ensure_initialized_value(first_val)
         fmt_str = first_val.placeholder_text() if isinstance(first_val, _MissingValue) else str(first_val)
         if len(args) > 1 or "%" in fmt_str:
             return _format_printf_string(fmt_str, args[1:], evaluator)
@@ -694,7 +802,8 @@ def _extract_multilang_print(
     if m:
         args = _split_top_level_args(m.group(1))
         val = evaluator.eval(args[0]) if args else ""
-        text = val.placeholder_text() if isinstance(val, _MissingValue) else str(val)
+        _ensure_initialized_value(val)
+        text = val.placeholder_text() if isinstance(val, _MissingValue) else _format_display_value(val)
         return f"{text}\n", ([val] if isinstance(val, _MissingValue) else [])
 
     # C++ std::cout << ...
@@ -708,11 +817,12 @@ def _extract_multilang_print(
                 out_parts.append("\n")
             else:
                 val = evaluator.eval(chunk)
+                _ensure_initialized_value(val)
                 if isinstance(val, _MissingValue):
                     missing.append(val)
                     out_parts.append(val.placeholder_text())
                 else:
-                    out_parts.append(str(val))
+                    out_parts.append(_format_display_value(val))
         return "".join(out_parts), missing
 
     # Java System.out.println / print
@@ -723,7 +833,8 @@ def _extract_multilang_print(
         if not args:
             return ("\n" if is_ln else ""), []
         val = evaluator.eval(args[0])
-        text = val.placeholder_text() if isinstance(val, _MissingValue) else str(val)
+        _ensure_initialized_value(val)
+        text = val.placeholder_text() if isinstance(val, _MissingValue) else _format_display_value(val)
         return (f"{text}\n" if is_ln else text), ([val] if isinstance(val, _MissingValue) else [])
 
     # JS / TS console.log(...)
@@ -734,11 +845,12 @@ def _extract_multilang_print(
         pieces: list[str] = []
         for a in args:
             val = evaluator.eval(a)
+            _ensure_initialized_value(val)
             if isinstance(val, _MissingValue):
                 missing.append(val)
                 pieces.append(val.placeholder_text())
             else:
-                pieces.append(str(val))
+                pieces.append(_format_display_value(val))
         return f"{' '.join(pieces)}\n", missing
 
     # Rust println!(...) / print!(...)
@@ -749,7 +861,8 @@ def _extract_multilang_print(
         if not args:
             return ("\n" if is_ln else ""), []
         first_val = evaluator.eval(args[0])
-        fmt_val = first_val.placeholder_text() if isinstance(first_val, _MissingValue) else str(first_val)
+        _ensure_initialized_value(first_val)
+        fmt_val = first_val.placeholder_text() if isinstance(first_val, _MissingValue) else _format_display_value(first_val)
         missing: list[_MissingValue] = [first_val] if isinstance(first_val, _MissingValue) else []
         if len(args) > 1 and "{" in fmt_val:
             idx = 1
@@ -759,10 +872,11 @@ def _extract_multilang_print(
                 if idx < len(args):
                     val = evaluator.eval(args[idx])
                     idx += 1
+                    _ensure_initialized_value(val)
                     if isinstance(val, _MissingValue):
                         missing.append(val)
                         return val.placeholder_text()
-                    return str(val)
+                    return _format_display_value(val)
                 return _match.group(0)
 
             fmt_val = re.sub(r"\{[^}]*\}", _sub_rust, fmt_val)
@@ -776,11 +890,12 @@ def _extract_multilang_print(
         pieces: list[str] = []
         for a in args:
             val = evaluator.eval(a)
+            _ensure_initialized_value(val)
             if isinstance(val, _MissingValue):
                 missing.append(val)
                 pieces.append(val.placeholder_text())
             else:
-                pieces.append(str(val))
+                pieces.append(_format_display_value(val))
         return f"{' '.join(pieces)}\n", missing
 
     return None, []
@@ -984,25 +1099,40 @@ def _extract_python_structure_report(tree: ast.Module, lines: list[str]) -> dict
 
 
 def _parse_c_style_decl_items(decl_body: str) -> list[tuple[str, str | None]]:
-    """Parse `a, b` or `a = 1, b = 2` inside a multi-var declaration."""
+    """Parse `a, b`, `a = 1, b = 2`, or array declarations like `arr[] = {5, 3}`."""
     items: list[tuple[str, str | None]] = []
     for part in _split_top_level_args(decl_body):
         if "=" in part:
             lhs, rhs = part.split("=", 1)
-            var_name = lhs.strip().lstrip("*").strip()
-            if re.fullmatch(r"[A-Za-z_]\w*", var_name):
-                items.append((var_name, rhs.strip()))
+            lhs_clean = re.sub(r"\s*:\s*[^=]+$", "", lhs.strip())
+            lhs_clean = re.sub(r"(\s*\[[^\]]*\])+$", "", lhs_clean.strip()).lstrip("*").strip()
+            if re.fullmatch(r"[A-Za-z_]\w*", lhs_clean):
+                items.append((lhs_clean, rhs.strip()))
         else:
-            var_name = part.strip().lstrip("*").strip()
-            # Ignore array size brackets for clean variable name
-            var_match = re.match(r"^([A-Za-z_]\w*)(?:\[.*\])?$", var_name)
+            var_name = re.sub(r"\s*:\s*[^=]+$", "", part.strip()).lstrip("*").strip()
+            var_match = re.match(r"^([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*$", var_name)
             if var_match:
                 items.append((var_match.group(1), None))
     return items
 
 
+def _parse_array_decl_dims(decl_body: str) -> dict[str, list[str]]:
+    """Extract declared fixed array dimensions (`int arr[5];` -> {'arr': ['5']})."""
+    dims: dict[str, list[str]] = {}
+    for part in _split_top_level_args(decl_body):
+        if "=" in part:
+            continue
+        cleaned = part.strip().lstrip("*").strip()
+        m = re.match(r"^([A-Za-z_]\w*)((?:\s*\[[^\]]+\])+)$", cleaned)
+        if m:
+            raw_dims = re.findall(r"\[([^\]]+)\]", m.group(2))
+            if raw_dims:
+                dims[m.group(1)] = [d.strip() for d in raw_dims]
+    return dims
+
+
 _DECL_STMT_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:const\s+|static\s+|unsigned\s+|signed\s+|let(?:\s+mut)?\s+|var\s+)?(?:int|long|short|float|double|char|bool|boolean|size_t|String|string|auto|let(?:\s+mut)?|var|const)\s+(.+?)\s*;?\s*$"
+    r"^\s*(?:const\s+|static\s+|unsigned\s+|signed\s+|let(?:\s+mut)?\s+|var\s+)?(?:(?:std::)?vector\s*<[^>]+>|(?:int|long|short|float|double|char|bool|boolean|size_t|String|string|number|any|auto)(?:\s*\[\s*\])*|let(?:\s+mut)?|var|const)\s+(.+?)\s*;?\s*$"
 )
 
 
@@ -1311,6 +1441,8 @@ class _PythonAstSimulator:
         self.steps: list[dict[str, Any]] = []
         self.stdout_chunks: list[str] = []
         self.truncated = False
+        self.incomplete_output = False
+        self.ops_count = 0
         self.next_obj_id = 1
         self.globals: dict[str, Any] = {}
         self.call_stack: list[str] = ["<module>"]
@@ -1321,6 +1453,13 @@ class _PythonAstSimulator:
         self.needs_input = False
         self.input_prompts: list[str] = []
         self.errors_and_hints: list[dict[str, Any]] = []
+
+    def _bump_op(self) -> None:
+        self.ops_count += 1
+        if self.ops_count >= MAX_INTERNAL_OPS:
+            self.incomplete_output = True
+            self.truncated = True
+            raise _SimulationLimitReached()
 
     def _snapshot_variables(self, env: dict[str, Any]) -> dict[str, str]:
         visible: dict[str, str] = {}
@@ -1420,12 +1559,12 @@ class _PythonAstSimulator:
         timeline_tag: str | None = None,
         timeline_detail: str | None = None,
     ) -> None:
-        if len(self.steps) >= MAX_SIMULATION_STEPS:
-            self.truncated = True
-            raise _SimulationLimitReached()
-
         if step_error is not None:
             self.errors_and_hints.append({"line_number": max(1, line_number), **step_error})
+
+        if len(self.steps) >= MAX_SIMULATION_STEPS:
+            self.truncated = True
+            return
 
         label, default_color = _PROCESS_META[process_type]
         tl_tag, tl_detail = _derive_timeline_fields(
@@ -1497,6 +1636,7 @@ class _PythonAstSimulator:
                     parts.append(str(val.value))
                 elif isinstance(val, ast.FormattedValue):
                     ev = self._eval_expr(val.value, env)
+                    _ensure_initialized_value(ev)
                     parts.append(ev.placeholder_text() if isinstance(ev, _MissingValue) else str(ev))
             return "".join(parts)
         if isinstance(node, ast.Name):
@@ -1547,7 +1687,17 @@ class _PythonAstSimulator:
                 step = self._eval_expr(node.slice.step, env) if node.slice.step else None
                 return target[lower:upper:step]
             idx = self._eval_expr(node.slice, env)
-            return target[idx]
+            try:
+                return target[idx]
+            except (IndexError, KeyError, TypeError) as exc:
+                tname = node.value.id if isinstance(node.value, ast.Name) else "collection"
+                size_info = f" (length {len(target)})" if hasattr(target, "__len__") else ""
+                raise _SimStaticError(
+                    "Index Out of Bounds",
+                    f"Index `{idx}` is out of bounds for `{tname}`{size_info} at line {node.lineno}.",
+                    f"Ensure index `{idx}` stays within valid bounds for `{tname}`.",
+                    line=node.lineno,
+                ) from exc
         if isinstance(node, ast.UnaryOp):
             operand = self._eval_expr(node.operand, env)
             if isinstance(operand, _MissingValue):
@@ -1689,13 +1839,17 @@ class _PythonAstSimulator:
         args = [self._eval_expr(arg, env) for arg in node.args]
 
         if fn_name == "print":
+            for el in args:
+                _ensure_initialized_value(el)
             rendered = " ".join(
                 el.placeholder_text()
                 if isinstance(el, _MissingValue)
                 else (el if isinstance(el, str) else _format_value(el))
                 for el in args
             )
-            self.stdout_chunks.append(f"{rendered}\n")
+            end_kw = next((kw for kw in node.keywords if kw.arg == "end"), None)
+            end_str = "\n" if end_kw is None else str(self._eval_expr(end_kw.value, env))
+            self.stdout_chunks.append(f"{rendered}{end_str}")
             self._emit(
                 node.lineno,
                 "CONSOLE_OUTPUT",
@@ -1726,6 +1880,7 @@ class _PythonAstSimulator:
                     line=node.lineno,
                 ) from exc
         if fn_name == "str":
+            _ensure_initialized_value(args[0])
             return args[0].placeholder_text() if isinstance(args[0], _MissingValue) else str(args[0])
         if fn_name == "float":
             if isinstance(args[0], _MissingValue):
@@ -1872,8 +2027,26 @@ class _PythonAstSimulator:
         if isinstance(target, ast.Subscript):
             container = self._eval_expr(target.value, env)
             index = self._eval_expr(target.slice, env)
-            container[index] = value
-            return False, f"{ast.unparse(target)}", []
+            base_name = target.value.id if isinstance(target.value, ast.Name) else ast.unparse(target.value)
+            if isinstance(container, list) and isinstance(index, int):
+                if index < -len(container) or index >= len(container):
+                    raise _SimStaticError(
+                        "Index Out of Bounds",
+                        f"Index `{index}` is out of bounds for `{base_name}` (length {len(container)}) at line {target.lineno}.",
+                        f"Keep index `{index}` within `0` to `{max(0, len(container) - 1)}`.",
+                        line=target.lineno,
+                    )
+            try:
+                container[index] = value
+            except (IndexError, TypeError) as exc:
+                raise _SimStaticError(
+                    "Index Out of Bounds",
+                    f"Cannot assign index `{index}` on `{base_name}` at line {target.lineno}.",
+                    f"Check bounds before writing to `{base_name}`.",
+                    line=target.lineno,
+                ) from exc
+            changed_root = [target.value.id] if isinstance(target.value, ast.Name) else []
+            return False, f"{ast.unparse(target)}", changed_root
         if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
             owner = env.get(target.value.id, self.globals.get(target.value.id))
             if not isinstance(owner, _SimInstance):
@@ -1893,6 +2066,7 @@ class _PythonAstSimulator:
         )
 
     def _exec_stmt(self, stmt: ast.stmt, env: dict[str, Any]) -> None:
+        self._bump_op()
         if isinstance(stmt, ast.ClassDef):
             methods = {item.name: item for item in stmt.body if isinstance(item, ast.FunctionDef)}
             env[stmt.name] = _SimClass(stmt.name, methods)
@@ -1918,6 +2092,7 @@ class _PythonAstSimulator:
             val = self._eval_expr(stmt.value, env)
             for target in stmt.targets:
                 _, label, changed = self._exec_assign_target(target, val, env)
+                changed = list(dict.fromkeys(changed))
                 if self._is_pointer_advance(target, stmt.value):
                     self._emit(
                         stmt.lineno,
@@ -1946,7 +2121,28 @@ class _PythonAstSimulator:
                         whats_happening=f"DP State Transition: `{label}` = `{_format_value(val)}`",
                         beginner_note=f"Computed and memoized subproblem state `{label}` = `{_format_value(val)}`.",
                         whats_not_happening="Does not recompute earlier DP states.",
-                        changed_variables=[target.value.id],
+                        changed_variables=changed or [target.value.id],
+                    )
+                elif isinstance(target, ast.Subscript) or any(isinstance(t, ast.Subscript) for t in (target.elts if isinstance(target, (ast.Tuple, ast.List)) else [])):
+                    arr_note = (
+                        f"Updated `{label}` to `{_format_value(val)}` -> `{changed[0]}` is now `{_format_value(env.get(changed[0]))}`."
+                        if changed and changed[0] in env
+                        else f"Updated `{label}` to `{_format_value(val)}`."
+                    )
+                    self._emit(
+                        stmt.lineno,
+                        "DS_UPDATE",
+                        f"Updated `{label}`.",
+                        env,
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="UPDATE",
+                        timeline_tag="DS Update",
+                        timeline_detail=f"{label} = {_format_value(val)}",
+                        jump_summary=f"Updated {label} at Line {stmt.lineno}",
+                        whats_happening=f"Updating `{label}`",
+                        beginner_note=arr_note,
+                        whats_not_happening="Other elements remain unchanged.",
+                        changed_variables=changed,
                     )
                 else:
                     is_init = len(self.call_stack) == 1 or len(self.steps) <= 3
@@ -2055,6 +2251,7 @@ class _PythonAstSimulator:
             cond_src = ast.unparse(stmt.test)
             iteration = 0
             while True:
+                self._bump_op()
                 cond = bool(self._eval_expr(stmt.test, env))
                 body_start = stmt.body[0].lineno if stmt.body else stmt.lineno
                 if cond:
@@ -2135,6 +2332,7 @@ class _PythonAstSimulator:
             target_name = stmt.target.id if isinstance(stmt.target, ast.Name) else "item"
             iter_src = f"{target_name} in {ast.unparse(stmt.iter)}"
             for it_idx, item in enumerate(iterable, start=1):
+                self._bump_op()
                 env[target_name] = item
                 body_start = stmt.body[0].lineno if stmt.body else stmt.lineno
                 self._emit(
@@ -2454,6 +2652,7 @@ def _simulate_multilang_cst(
             "final_output": "",
             "total_steps": 0,
             "truncated": False,
+            "incomplete_output": False,
             "needs_input": False,
             "input_prompts": [],
             "stdin_used": stdin_input,
@@ -2470,6 +2669,17 @@ def _simulate_multilang_cst(
     errors_and_hints: list[dict[str, Any]] = []
     input_prompts: list[str] = []
     needs_input = False
+    truncated = False
+    incomplete_output = False
+    internal_ops = 0
+
+    def bump_op() -> None:
+        nonlocal truncated, incomplete_output, internal_ops
+        internal_ops += 1
+        if internal_ops >= MAX_INTERNAL_OPS:
+            incomplete_output = True
+            truncated = True
+            raise _SimulationLimitReached()
 
     def add_step(
         line_no: int,
@@ -2494,10 +2704,12 @@ def _simulate_multilang_cst(
         timeline_tag: str | None = None,
         timeline_detail: str | None = None,
     ) -> None:
-        if len(steps) >= MAX_SIMULATION_STEPS:
-            return
+        nonlocal truncated
         if step_error is not None:
             errors_and_hints.append({"line_number": max(1, min(line_no, max(len(lines), 1))), **step_error})
+        if len(steps) >= MAX_SIMULATION_STEPS:
+            truncated = True
+            return
         label, color = _PROCESS_META[ptype]
         tl_tag, tl_detail = _derive_timeline_fields(
             process_type=ptype,
@@ -2721,81 +2933,6 @@ def _simulate_multilang_cst(
             jump_summary=f"Completed {func_name} at Line {end_ln} -> End of trace",
             whats_happening="Program Execution Complete",
             whats_not_happening="Tail node data was never printed because the loop stopped at `.next`.",
-        )
-    elif loops and main_fn is None and structure_report["topic_classification"] != "Recursion":
-        if funcs:
-            add_step(
-                funcs[0]["start_line"],
-                "FUNCTION_DEF",
-                f"Defined `{funcs[0]['name']}` in {language}.",
-                {},
-                ["<program>"],
-                [],
-                flow_phase="INITIALIZE",
-                flow_badge="START",
-                jump_summary=f"Registered {funcs[0]['name']} at Line {funcs[0]['start_line']}",
-                whats_happening=f"Defining {funcs[0]['name']}()",
-                whats_not_happening=f"{funcs[0]['name']}() does not execute until called.",
-            )
-        loop = loops[0]
-        start_ln = loop["start_line"]
-        end_ln = loop["end_line"]
-        cond_text = lines[start_ln - 1].strip() if 1 <= start_ln <= len(lines) else "loop"
-        call_stack = ["<program>", f"{func_name}(sample)"]
-        add_step(
-            func_line,
-            "FUNCTION_CALL",
-            f"Invoked `{func_name}` on sample data.",
-            {"input": "[10, 20, 30]"},
-            call_stack,
-            [],
-            flow_phase="FUNCTION_CALL",
-            flow_badge="CALL",
-            jump_summary=f"Entering {func_name} at Line {func_line} -> Line {start_ln}",
-            whats_happening=f"Calling {func_name}()",
-        )
-        running_total = 0
-        for idx, val in enumerate((10, 20, 30), start=1):
-            running_total += val
-            add_step(
-                start_ln,
-                "LOOP_ITERATION",
-                f"Loop iteration {idx}: accumulated `{val}` (`total = {running_total}`).",
-                {"i": str(idx - 1), "total": str(running_total)},
-                call_stack,
-                [],
-                flow_phase="CONDITION_EVAL",
-                flow_badge="LOOP",
-                condition_expression=cond_text,
-                condition_result="TRUE",
-                jump_summary=f"Iteration {idx} at Line {start_ln} -> Body executes",
-                whats_happening=f"Loop Iteration {idx}",
-                loop_state={"iteration": idx, "condition": cond_text, "status": "running_body"},
-            )
-            add_step(
-                max(start_ln, end_ln - 1),
-                "LOOP_ITERATION",
-                f"Completed iteration {idx}; looping back to line {start_ln}.",
-                {"i": str(idx - 1), "total": str(running_total)},
-                call_stack,
-                [],
-                flow_phase="LOOP_BACK",
-                flow_badge="BACK",
-                jump_summary=f"End of body -> Looping back to Line {start_ln}",
-                whats_happening=f"Looping Back to Line {start_ln}",
-                loop_state={"iteration": idx, "condition": cond_text, "status": "looping_back"},
-            )
-        add_step(
-            end_ln,
-            "RETURN",
-            f"Completed loop and returned `{running_total}`.",
-            {"total": str(running_total)},
-            call_stack,
-            [],
-            flow_phase="TERMINATE",
-            flow_badge="END",
-            jump_summary=f"Loop finished -> Returned {running_total} at Line {end_ln}",
-            whats_happening="Program Execution Complete",
         )
     else:
         # Complete beginner-friendly line-by-line sequential, OOP, bounded-loop, and recursive CST tracer.
@@ -3022,9 +3159,111 @@ def _simulate_multilang_cst(
         aug_re = re.compile(r"^\s*([A-Za-z_]\w*)\s*(\+=|-=|\*=|/=)\s*(.+?)\s*;?\s*$")
         inc_dec_re = re.compile(r"^\s*(?:([A-Za-z_]\w*)\s*(\+\+|--)|(\+\+|--)\s*([A-Za-z_]\w*))\s*;?\s*$")
         if_re = re.compile(r"^\s*(?:else\s+)?if\s*\((.+)\)\s*\{?\s*$|^\s*(?:else\s+)?if\s+(.+?)\s*\{\s*$")
-        for_c_re = re.compile(r"^\s*for\s*\(\s*([^;]*);\s*([^;]*);\s*([^)]*)\)\s*\{?\s*$")
+        for_c_re = re.compile(
+            r"^\s*for\s*\(\s*([^;]*);\s*([^;]*);\s*([^)]*)\)\s*\{?\s*$"
+            r"|^\s*for\s+([^;]+);\s*([^;]+);\s*([^\{]+?)\s*\{\s*$"
+        )
         while_re = re.compile(r"^\s*while\s*\((.+)\)\s*\{?\s*$")
         ret_re = re.compile(r"^\s*return(?:\s+(.*?))?\s*;?\s*$")
+
+        def eval_decl_rhs(
+            rhs_text: str,
+            ln: int,
+            cur_env: dict[str, Any],
+            cur_uninit: set[str],
+            cur_await: set[str],
+        ) -> Any:
+            """Evaluate scalar or multi-language array/slice/vector initializer RHS."""
+            rhs = rhs_text.strip().rstrip(";").strip()
+            # C++ std::vector / Java / Go / Rust array & list literals:
+            # `{5, 3}`, `new int[]{5, 3}`, `[]int{5, 3}`, `[5]int{5, 3}`, `vec![5, 3]`
+            brace_body: str | None = None
+            if rhs.startswith("{") and rhs.endswith("}"):
+                brace_body = rhs[1:-1]
+            else:
+                lit_m = re.match(
+                    r"^(?:new\s+[A-Za-z_]\w*(?:\s*\[\s*\])+|(?:\[\s*[^\]]*\])?[A-Za-z_]\w*)\s*\{(.*)\}$",
+                    rhs,
+                )
+                if lit_m:
+                    brace_body = lit_m.group(1)
+            if brace_body is not None:
+                parts = _split_top_level_args(brace_body)
+                return [eval_decl_rhs(p, ln, cur_env, cur_uninit, cur_await) for p in parts]
+
+            vec_m = re.match(r"^(?:vec!)?\[(.*)\]$", rhs)
+            if vec_m:
+                inner = vec_m.group(1).strip()
+                if rhs.startswith("vec!") and ";" in inner:
+                    val_expr, cnt_expr = inner.split(";", 1)
+                    fill_v, _ = eval_with_user_calls(val_expr.strip(), ln, cur_env, cur_uninit, cur_await)
+                    cnt_v, _ = eval_with_user_calls(cnt_expr.strip(), ln, cur_env, cur_uninit, cur_await)
+                    cnt_int = max(0, min(200, int(cnt_v))) if isinstance(cnt_v, int) else 0
+                    return [fill_v for _ in range(cnt_int)]
+                parts = _split_top_level_args(inner)
+                return [eval_with_user_calls(p, ln, cur_env, cur_uninit, cur_await)[0] for p in parts]
+
+            # Java `new int[n]` / `new int[r][c]`
+            jnew_m = re.match(r"^new\s+[A-Za-z_]\w*((?:\s*\[[^\]]+\])+)$", rhs)
+            if jnew_m:
+                dim_exprs = re.findall(r"\[([^\]]+)\]", jnew_m.group(1))
+                dims = [
+                    max(0, min(200, int(eval_with_user_calls(d, ln, cur_env, cur_uninit, cur_await)[0])))
+                    for d in dim_exprs
+                ]
+                if len(dims) == 1:
+                    return [0 for _ in range(dims[0])]
+                if len(dims) >= 2:
+                    return [[0 for _ in range(dims[1])] for _ in range(dims[0])]
+
+            # Go `make([]int, n)`
+            go_make_m = re.match(r"^make\s*\(\s*\[\s*\][A-Za-z_]\w*\s*,\s*(.+)\)$", rhs)
+            if go_make_m:
+                cnt_v, _ = eval_with_user_calls(_split_top_level_args(go_make_m.group(1))[0], ln, cur_env, cur_uninit, cur_await)
+                cnt_int = max(0, min(200, int(cnt_v))) if isinstance(cnt_v, int) else 0
+                return [0 for _ in range(cnt_int)]
+
+            # JS / TS `Array(n).fill(0)` / `new Array(n).fill(0)`
+            js_arr_m = re.match(r"^(?:new\s+)?Array\s*\(([^)]+)\)\s*\.fill\s*\(([^)]+)\)$", rhs)
+            if js_arr_m:
+                cnt_v, _ = eval_with_user_calls(js_arr_m.group(1), ln, cur_env, cur_uninit, cur_await)
+                fill_v, _ = eval_with_user_calls(js_arr_m.group(2), ln, cur_env, cur_uninit, cur_await)
+                cnt_int = max(0, min(200, int(cnt_v))) if isinstance(cnt_v, int) else 0
+                return [fill_v for _ in range(cnt_int)]
+
+            val, _ = eval_with_user_calls(rhs, ln, cur_env, cur_uninit, cur_await)
+            return val
+
+        def extract_subscript_lhs(text: str) -> tuple[str, list[str]] | None:
+            """Parse `arr[j]` or `dp[i][j]` into (var_name, [idx_expr1, ...])."""
+            m_base = re.match(r"^\s*([A-Za-z_]\w*)\s*(\[.*)$", text.strip())
+            if not m_base:
+                return None
+            base_name = m_base.group(1)
+            rest = m_base.group(2).strip()
+            indices: list[str] = []
+            pos = 0
+            while pos < len(rest):
+                if rest[pos] != "[":
+                    return None
+                depth = 0
+                start = pos + 1
+                found_end = -1
+                for j in range(pos, len(rest)):
+                    if rest[j] == "[":
+                        depth += 1
+                    elif rest[j] == "]":
+                        depth -= 1
+                        if depth == 0:
+                            found_end = j
+                            break
+                if found_end == -1:
+                    return None
+                indices.append(rest[start:found_end].strip())
+                pos = found_end + 1
+                while pos < len(rest) and rest[pos].isspace():
+                    pos += 1
+            return (base_name, indices) if indices else None
 
         def find_matching_brace(start_ln_idx: int, max_ln: int) -> int:
             depth = 0
@@ -3346,7 +3585,8 @@ def _simulate_multilang_cst(
             """Execute lines [start_ln..end_ln]. Return (returned, value)."""
             nonlocal stdin_cursor, needs_input
             ln = start_ln
-            while ln <= end_ln and len(steps) < MAX_SIMULATION_STEPS - 1:
+            while ln <= end_ln:
+                bump_op()
                 raw_line = lines[ln - 1]
                 stripped = raw_line.strip()
                 if (
@@ -3692,29 +3932,59 @@ def _simulate_multilang_cst(
                     )
                     return True, ret_val
 
-                # D. Bounded `for (init; cond; update)` loops
+                # D. Bounded `for (init; cond; update)` / Go `for init; cond; update {` loops
                 for_m = for_c_re.match(stripped)
                 if for_m:
                     block_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
-                    init_part, cond_part, upd_part = (for_m.group(1).strip(), for_m.group(2).strip(), for_m.group(3).strip())
+                    g_init = for_m.group(1) if for_m.group(1) is not None else for_m.group(4)
+                    g_cond = for_m.group(2) if for_m.group(2) is not None else for_m.group(5)
+                    g_upd = for_m.group(3) if for_m.group(3) is not None else for_m.group(6)
+                    init_part, cond_part, upd_part = (
+                        (g_init or "").strip(),
+                        (g_cond or "").strip(),
+                        (g_upd or "").strip(),
+                    )
                     if init_part:
                         decl_init = _DECL_STMT_RE.match(init_part + ";")
                         if decl_init:
                             for vname, vrhs in _parse_c_style_decl_items(decl_init.group(1)):
                                 if vrhs is not None:
-                                    cur_env[vname] = evaluator.eval(vrhs)
+                                    cur_env[vname] = eval_decl_rhs(vrhs, ln, cur_env, cur_uninit, cur_await)
                                     cur_uninit.discard(vname)
+                                    cur_await.discard(vname)
                                 else:
                                     cur_uninit.add(vname)
                         elif "=" in init_part:
                             vname, vrhs = init_part.split("=", 1)
-                            cur_env[vname.strip()] = evaluator.eval(vrhs)
-                            cur_uninit.discard(vname.strip())
+                            vname = vname.strip().rstrip(":").strip()
+                            cur_env[vname] = eval_decl_rhs(vrhs, ln, cur_env, cur_uninit, cur_await)
+                            cur_uninit.discard(vname)
+                            cur_await.discard(vname)
 
                     it_num = 0
-                    while len(steps) < MAX_SIMULATION_STEPS - 2:
+                    while True:
+                        bump_op()
                         ev_loop = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
-                        cond_res = bool(ev_loop.eval(cond_part)) if cond_part else True
+                        try:
+                            cond_res = bool(ev_loop.eval(cond_part)) if cond_part else True
+                        except _SimStaticError as err:
+                            add_step(
+                                ln,
+                                "STEP_ERROR",
+                                err.message,
+                                snapshot_vars(cur_env, cur_uninit, cur_await),
+                                call_stack,
+                                [],
+                                flow_phase="TERMINATE",
+                                flow_badge="ERR",
+                                jump_summary=f"Stopped at Line {ln}: {err.title}",
+                                whats_happening=err.title,
+                                beginner_note=err.message,
+                                whats_not_happening="Loop cannot continue after an error.",
+                                step_error=err.to_dict(),
+                                call_frames=snapshot_frames(),
+                            )
+                            return True, None
                         cond_eval = _eval_condition_display(cond_part or "true", cur_env)
                         if cond_res:
                             it_num += 1
@@ -3784,9 +4054,29 @@ def _simulate_multilang_cst(
                     block_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
                     cond_part = while_m.group(1).strip()
                     it_num = 0
-                    while len(steps) < MAX_SIMULATION_STEPS - 2:
+                    while True:
+                        bump_op()
                         ev_loop = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
-                        cond_res = bool(ev_loop.eval(cond_part))
+                        try:
+                            cond_res = bool(ev_loop.eval(cond_part))
+                        except _SimStaticError as err:
+                            add_step(
+                                ln,
+                                "STEP_ERROR",
+                                err.message,
+                                snapshot_vars(cur_env, cur_uninit, cur_await),
+                                call_stack,
+                                [],
+                                flow_phase="TERMINATE",
+                                flow_badge="ERR",
+                                jump_summary=f"Stopped at Line {ln}: {err.title}",
+                                whats_happening=err.title,
+                                beginner_note=err.message,
+                                whats_not_happening="Loop cannot continue after an error.",
+                                step_error=err.to_dict(),
+                                call_frames=snapshot_frames(),
+                            )
+                            return True, None
                         cond_eval = _eval_condition_display(cond_part, cur_env)
                         if cond_res:
                             it_num += 1
@@ -3837,7 +4127,26 @@ def _simulate_multilang_cst(
                 if_m = if_re.match(stripped)
                 if if_m:
                     cond_expr = (if_m.group(1) or if_m.group(2) or "").strip()
-                    cond_val = evaluator.eval(cond_expr)
+                    try:
+                        cond_val = evaluator.eval(cond_expr)
+                    except _SimStaticError as err:
+                        add_step(
+                            ln,
+                            "STEP_ERROR",
+                            err.message,
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
+                            call_stack,
+                            [],
+                            flow_phase="TERMINATE",
+                            flow_badge="ERR",
+                            jump_summary=f"Stopped at Line {ln}: {err.title}",
+                            whats_happening=err.title,
+                            beginner_note=err.message,
+                            whats_not_happening="Subsequent statements do not run after an error.",
+                            step_error=err.to_dict(),
+                            call_frames=snapshot_frames(),
+                        )
+                        return True, None
                     cond_eval = _eval_condition_display(cond_expr, cur_env)
                     taken = True if isinstance(cond_val, _MissingValue) else bool(cond_val)
                     if_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
@@ -3887,28 +4196,53 @@ def _simulate_multilang_cst(
                     ln = (else_end if else_start else if_end) + 1
                     continue
 
-                # G. Declarations (`int a, b;` or `int result = sum(3);`)
+                # G. Declarations (`int a, b;`, `int arr[] = {5, 3};`, or `int result = sum(3);`)
                 decl_m = _DECL_STMT_RE.match(stripped)
                 if decl_m and "(" not in stripped.split("=", 1)[0]:
                     decl_items = _parse_c_style_decl_items(decl_m.group(1))
+                    decl_dims = _parse_array_decl_dims(decl_m.group(1))
                     if decl_items:
                         changed_vars: list[str] = []
                         uninit_names: list[str] = []
                         init_descs: list[str] = []
                         for vname, vrhs in decl_items:
                             changed_vars.append(vname)
-                            if vrhs is None:
+                            if vrhs is None and vname in decl_dims:
+                                dim_vals = [
+                                    max(0, min(200, int(evaluator.eval(d))))
+                                    for d in decl_dims[vname]
+                                    if isinstance(evaluator.eval(d), int)
+                                ]
+                                if len(dim_vals) == 1:
+                                    cur_env[vname] = [
+                                        _MissingValue((f"{vname}[{k}]",), reason="uninitialized")
+                                        for k in range(dim_vals[0])
+                                    ]
+                                elif len(dim_vals) >= 2:
+                                    cur_env[vname] = [
+                                        [
+                                            _MissingValue((f"{vname}[{r}][{c}]",), reason="uninitialized")
+                                            for c in range(dim_vals[1])
+                                        ]
+                                        for r in range(dim_vals[0])
+                                    ]
+                                else:
+                                    cur_env[vname] = []
+                                cur_uninit.discard(vname)
+                                cur_await.discard(vname)
+                                init_descs.append(f"`{vname}` = `{_format_display_value(cur_env[vname], for_var=True)}`")
+                            elif vrhs is None:
                                 cur_uninit.add(vname)
                                 cur_env.pop(vname, None)
                                 uninit_names.append(vname)
                             else:
-                                val, _ = eval_with_user_calls(vrhs, ln, cur_env, cur_uninit, cur_await)
+                                val = eval_decl_rhs(vrhs, ln, cur_env, cur_uninit, cur_await)
                                 cur_env[vname] = val
                                 cur_uninit.discard(vname)
                                 cur_await.discard(vname)
                                 if owner_obj is not None and vname in owner_obj.fields:
                                     owner_obj.fields[vname] = val
-                                init_descs.append(f"`{vname}` = `{_format_display_value(val)}`")
+                                init_descs.append(f"`{vname}` = `{_format_display_value(val, for_var=True)}`")
 
                         if init_descs and not uninit_names:
                             add_step(
@@ -3947,6 +4281,153 @@ def _simulate_multilang_cst(
                             )
                         ln += 1
                         continue
+
+                # H0. Subscript increments / compound writes / element mutations (`arr[j] = ...;`)
+                sub_inc_m = re.match(
+                    r"^\s*(?:([A-Za-z_]\w*(?:\s*\[[^\]]+\])+)\s*(\+\+|--)|(\+\+|--)\s*([A-Za-z_]\w*(?:\s*\[[^\]]+\])+))\s*;?\s*$",
+                    stripped,
+                )
+                sub_aug_m = re.match(
+                    r"^\s*([A-Za-z_]\w*(?:\s*\[[^\]]+\])+)\s*(\+=|-=|\*=|/=)\s*(.+?)\s*;?\s*$",
+                    stripped,
+                )
+                sub_assign_m = re.match(
+                    r"^\s*([A-Za-z_]\w*(?:\s*\[[^\]]+\])+)\s*=\s*(.+?)\s*;?\s*$",
+                    stripped,
+                )
+                if (sub_inc_m or sub_aug_m or (sub_assign_m and not stripped.startswith(("if", "else", "for", "while", "switch", "return")))):
+                    try:
+                        if sub_inc_m:
+                            lhs_txt = sub_inc_m.group(1) or sub_inc_m.group(4)
+                            op_txt = sub_inc_m.group(2) or sub_inc_m.group(3)
+                            rhs_txt = None
+                        elif sub_aug_m:
+                            lhs_txt, op_txt, rhs_txt = sub_aug_m.groups()
+                        else:
+                            assert sub_assign_m is not None
+                            lhs_txt, rhs_txt = sub_assign_m.groups()
+                            op_txt = "="
+
+                        parsed_sub = extract_subscript_lhs(lhs_txt)
+                        if parsed_sub is not None:
+                            arr_name, idx_exprs = parsed_sub
+                            container: Any = cur_env.get(arr_name)
+                            if not isinstance(container, list):
+                                raise _SimStaticError(
+                                    "Invalid Array Assignment",
+                                    f"`{arr_name}` is not an initialized array or list.",
+                                    f"Declare `{arr_name}` as an array/list before assigning `{lhs_txt}`.",
+                                    line=ln,
+                                )
+                            eval_indices: list[int] = []
+                            for idx_e in idx_exprs:
+                                idx_val, _ = eval_with_user_calls(idx_e, ln, cur_env, cur_uninit, cur_await)
+                                if not isinstance(idx_val, int):
+                                    raise _SimStaticError(
+                                        "Invalid Array Index",
+                                        f"Index `{idx_e}` evaluated to `{_format_display_value(idx_val)}` instead of an integer.",
+                                        "Use integer indices when writing to array elements.",
+                                        line=ln,
+                                    )
+                                eval_indices.append(idx_val)
+
+                            target_list: Any = container
+                            for step_idx in eval_indices[:-1]:
+                                if step_idx < 0 or step_idx >= len(target_list) or not isinstance(target_list[step_idx], list):
+                                    raise _SimStaticError(
+                                        "Index Out of Bounds",
+                                        f"Index `{step_idx}` is out of bounds for `{arr_name}` (length {len(target_list)}).",
+                                        f"Keep indices within `0` to `{max(0, len(target_list) - 1)}`.",
+                                        line=ln,
+                                    )
+                                target_list = target_list[step_idx]
+
+                            last_idx = eval_indices[-1]
+                            if last_idx < 0 or last_idx >= len(target_list):
+                                raise _SimStaticError(
+                                    "Index Out of Bounds",
+                                    f"Index `{last_idx}` is out of bounds for `{arr_name}` (length {len(target_list)}).",
+                                    f"Keep index `{last_idx}` within `0` to `{max(0, len(target_list) - 1)}`.",
+                                    line=ln,
+                                )
+
+                            old_val = target_list[last_idx]
+                            if sub_inc_m:
+                                if not isinstance(old_val, (int, float)):
+                                    raise _SimStaticError(
+                                        "Invalid Increment Target",
+                                        f"Cannot apply `{op_txt}` to `{arr_name}[{last_idx}]`.",
+                                        "Ensure the array element holds a numeric value before incrementing.",
+                                        line=ln,
+                                    )
+                                new_val = old_val + 1 if op_txt == "++" else old_val - 1
+                            elif sub_aug_m and rhs_txt is not None:
+                                rval, _ = eval_with_user_calls(rhs_txt, ln, cur_env, cur_uninit, cur_await)
+                                if not isinstance(old_val, (int, float)) or not isinstance(rval, (int, float)):
+                                    raise _SimStaticError(
+                                        "Invalid Compound Assignment",
+                                        f"Cannot apply `{op_txt}` to `{lhs_txt}`.",
+                                        "Ensure both operands are numeric.",
+                                        line=ln,
+                                    )
+                                if op_txt == "+=":
+                                    new_val = old_val + rval
+                                elif op_txt == "-=":
+                                    new_val = old_val - rval
+                                elif op_txt == "*=":
+                                    new_val = old_val * rval
+                                elif op_txt == "/=" and rval != 0:
+                                    new_val = int(old_val / rval) if integer_div else old_val / rval
+                                else:
+                                    raise _SimStaticError("Division by Zero", "Division by 0 at runtime.", "Ensure divisor is non-zero.", line=ln)
+                            else:
+                                assert rhs_txt is not None
+                                new_val = eval_decl_rhs(rhs_txt, ln, cur_env, cur_uninit, cur_await)
+
+                            target_list[last_idx] = new_val
+                            idx_bracket = "".join(f"[{iv}]" for iv in eval_indices)
+                            old_disp = _format_display_value(old_val, for_var=True)
+                            new_disp = _format_display_value(new_val, for_var=True)
+                            arr_disp = _format_display_value(container, for_var=True)
+                            is_dp_arr = arr_name.lower() in {"dp", "memo", "cache", "tab", "table"}
+                            add_step(
+                                ln,
+                                "DP_TRANSITION" if is_dp_arr else "DS_UPDATE",
+                                f"Updated `{arr_name}{idx_bracket}` from `{old_disp}` to `{new_disp}`.",
+                                snapshot_vars(cur_env, cur_uninit, cur_await),
+                                call_stack,
+                                [],
+                                flow_phase="BODY_EXECUTE",
+                                flow_badge="DP" if is_dp_arr else "UPDATE",
+                                timeline_tag="DP State" if is_dp_arr else "DS Update",
+                                timeline_detail=f"{arr_name}{idx_bracket} = {new_disp}",
+                                jump_summary=f"Updated {arr_name}{idx_bracket} = {new_disp} at Line {ln}",
+                                whats_happening=f"Updating `{arr_name}{idx_bracket}`",
+                                beginner_note=f"Updated `{arr_name}{idx_bracket}` from `{old_disp}` to `{new_disp}` -> `{arr_name}` is now `{arr_disp}`.",
+                                whats_not_happening="Other elements in the array remain unchanged.",
+                                changed_variables=[arr_name],
+                                call_frames=snapshot_frames(),
+                            )
+                            ln += 1
+                            continue
+                    except _SimStaticError as err:
+                        add_step(
+                            ln,
+                            "STEP_ERROR",
+                            err.message,
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
+                            call_stack,
+                            [],
+                            flow_phase="TERMINATE",
+                            flow_badge="ERR",
+                            jump_summary=f"Stopped at Line {ln}: {err.title}",
+                            whats_happening=err.title,
+                            beginner_note=err.message,
+                            whats_not_happening="Subsequent statements do not run after an error.",
+                            step_error=err.to_dict(),
+                            call_frames=snapshot_frames(),
+                        )
+                        return True, None
 
                 # H. Increments / compound assignments / plain assignments
                 inc_m = inc_dec_re.match(stripped)
@@ -4007,7 +4488,7 @@ def _simulate_multilang_cst(
                     var_name = assign_m.group(1)
                     rhs_expr = assign_m.group(2)
                     try:
-                        val, _ = eval_with_user_calls(rhs_expr, ln, cur_env, cur_uninit, cur_await)
+                        val = eval_decl_rhs(rhs_expr, ln, cur_env, cur_uninit, cur_await)
                     except _SimStaticError as err:
                         add_step(
                             ln,
@@ -4052,13 +4533,42 @@ def _simulate_multilang_cst(
                 ln += 1
             return False, None
 
-        # 2. Run main() / entry function or top-level statements
+        # 2. Run main() / top-level executable statements / entry function
         top_env: dict[str, Any] = {}
         top_uninit: set[str] = set()
         top_await: set[str] = set()
+        def _is_inside_decl_span(ln_no: int) -> bool:
+            if any(s <= ln_no <= e for s, e in fn_span_set):
+                return True
+            return any(c["start_line"] <= ln_no <= c["end_line"] for c in class_registry.values())
+
+        has_top_level_exec = any(
+            lines[i - 1].strip()
+            and not lines[i - 1].strip().startswith(("//", "/*", "*", "#"))
+            and not header_re.match(lines[i - 1])
+            and not _is_inside_decl_span(i)
+            for i in range(1, len(lines) + 1)
+        )
         try:
             if main_fn is not None:
                 exec_user_function("main", [], call_line=main_fn["start_line"])
+            elif has_top_level_exec:
+                cur_top_ln = 1
+                while cur_top_ln <= len(lines):
+                    if _is_inside_decl_span(cur_top_ln):
+                        span_end = max(
+                            [e for s, e in fn_span_set if s <= cur_top_ln <= e]
+                            + [c["end_line"] for c in class_registry.values() if c["start_line"] <= cur_top_ln <= c["end_line"]]
+                        )
+                        cur_top_ln = span_end + 1
+                        continue
+                    next_span_start = min(
+                        [s for s, _ in fn_span_set if s > cur_top_ln]
+                        + [c["start_line"] for c in class_registry.values() if c["start_line"] > cur_top_ln],
+                        default=len(lines) + 1,
+                    )
+                    exec_range(cur_top_ln, next_span_start - 1, top_env, top_uninit, top_await, "main", [])
+                    cur_top_ln = next_span_start
             elif entry_fn is not None and structure_report["topic_classification"] == "Recursion":
                 sample_args = [3] if entry_fn["name"] in user_funcs and user_funcs[entry_fn["name"]]["params"] else []
                 exec_user_function(entry_fn["name"], sample_args, call_line=entry_fn["start_line"])
@@ -4084,6 +4594,8 @@ def _simulate_multilang_cst(
                 cst_frames.clear()
             else:
                 exec_range(1, len(lines), top_env, top_uninit, top_await, "main", [])
+        except _SimulationLimitReached:
+            pass
         except _SimStaticError as err:
             err_line = err.line or (steps[-1]["line_number"] if steps else 1)
             add_step(
@@ -4130,7 +4642,8 @@ def _simulate_multilang_cst(
         "language": language,
         "final_output": "".join(stdout_chunks),
         "total_steps": len(steps),
-        "truncated": len(steps) >= MAX_SIMULATION_STEPS,
+        "truncated": truncated,
+        "incomplete_output": incomplete_output,
         "needs_input": needs_input,
         "input_prompts": input_prompts,
         "stdin_used": stdin_input,
@@ -4157,6 +4670,7 @@ def simulate_code_execution(
             "final_output": "",
             "total_steps": 0,
             "truncated": False,
+            "incomplete_output": False,
             "needs_input": False,
             "input_prompts": [],
             "stdin_used": stdin_input,
@@ -4208,6 +4722,7 @@ def simulate_code_execution(
             "final_output": "".join(simulator.stdout_chunks),
             "total_steps": len(simulator.steps),
             "truncated": simulator.truncated,
+            "incomplete_output": simulator.incomplete_output,
             "needs_input": simulator.needs_input,
             "input_prompts": simulator.input_prompts,
             "stdin_used": stdin_input,
@@ -4223,6 +4738,7 @@ def simulate_code_execution(
         "final_output": "".join(simulator.stdout_chunks),
         "total_steps": len(simulator.steps),
         "truncated": simulator.truncated,
+        "incomplete_output": simulator.incomplete_output,
         "needs_input": simulator.needs_input,
         "input_prompts": simulator.input_prompts,
         "stdin_used": stdin_input,

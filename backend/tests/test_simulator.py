@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.analyzers.comprehensive_diagnostics import run_comprehensive_diagnostics
 from app.engine.execution_simulator import MAX_SIMULATION_STEPS, simulate_code_execution
 from app.main import app
 
@@ -530,3 +531,191 @@ def test_java_oop_override_dispatch_prevents_sentinel_leak_and_classifies_accura
     assert any(s.get("timeline_tag") == "New Obj" for s in res["steps"])
     assert any(s.get("timeline_tag") == "Override" for s in res["steps"])
     assert any(s["variables"].get("emp") == "PermanentEmployee instance (ref: Employee)" for s in res["steps"])
+
+
+def test_c_bubble_sort_array_literals_swaps_and_clean_stdout() -> None:
+    c_bubble = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int arr[] = {5, 3, 8, 4, 2};\n"
+        "    int n = sizeof(arr) / sizeof(arr[0]);\n"
+        "    for (int i = 0; i < n - 1; i++) {\n"
+        "        for (int j = 0; j < n - i - 1; j++) {\n"
+        "            if (arr[j] > arr[j + 1]) {\n"
+        "                int temp = arr[j];\n"
+        "                arr[j] = arr[j + 1];\n"
+        "                arr[j + 1] = temp;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        '    printf("Sorted array: ");\n'
+        "    for (int i = 0; i < n; i++) {\n"
+        '        printf("%d ", arr[i]);\n'
+        "    }\n"
+        '    printf("\\n");\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    diag = run_comprehensive_diagnostics(c_bubble, language="c")
+    assert diag["is_valid"] is True
+    assert diag["structure_summary"]["detected_topic"] == "Sorting"
+
+    res = simulate_code_execution(c_bubble, language="c")
+    assert res["status"] == "ok"
+    assert res["errors_and_hints"] == []
+    assert "<uninitialized:" not in str(res)
+    assert "Sorted array: 2 3 4 5 8" in res["final_output"]
+    assert res["incomplete_output"] is False
+
+    # Confirm arr progressively mutates during sorting steps
+    arr_snapshots = [s["variables"].get("arr") for s in res["steps"] if "arr" in s["variables"]]
+    assert "[5, 3, 8, 4, 2]" in arr_snapshots
+    assert "[3, 5, 8, 4, 2]" in arr_snapshots
+    assert "[2, 3, 4, 5, 8]" in arr_snapshots
+
+
+@pytest.mark.parametrize(
+    ("lang", "code", "expected_sub"),
+    [
+        (
+            "python",
+            "arr = [5, 3, 8, 4, 2]\n"
+            "n = len(arr)\n"
+            "for i in range(n - 1):\n"
+            "    for j in range(n - i - 1):\n"
+            "        if arr[j] > arr[j + 1]:\n"
+            "            arr[j], arr[j + 1] = arr[j + 1], arr[j]\n"
+            "for x in arr:\n"
+            "    print(x, end=' ')\n",
+            "2 3 4 5 8",
+        ),
+        (
+            "java",
+            "public class Main {\n"
+            "    public static void main(String[] args) {\n"
+            "        int[] arr = {5, 3, 8, 4, 2};\n"
+            "        int n = arr.length;\n"
+            "        for (int i = 0; i < n - 1; i++) {\n"
+            "            for (int j = 0; j < n - i - 1; j++) {\n"
+            "                if (arr[j] > arr[j + 1]) {\n"
+            "                    int temp = arr[j];\n"
+            "                    arr[j] = arr[j + 1];\n"
+            "                    arr[j + 1] = temp;\n"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "        for (int i = 0; i < n; i++) {\n"
+            '            System.out.print(arr[i] + " ");\n'
+            "        }\n"
+            "    }\n"
+            "}\n",
+            "2 3 4 5 8",
+        ),
+        (
+            "javascript",
+            "let arr = [5, 3, 8, 4, 2];\n"
+            "let n = arr.length;\n"
+            "for (let i = 0; i < n - 1; i++) {\n"
+            "    for (let j = 0; j < n - i - 1; j++) {\n"
+            "        if (arr[j] > arr[j + 1]) {\n"
+            "            let temp = arr[j];\n"
+            "            arr[j] = arr[j + 1];\n"
+            "            arr[j + 1] = temp;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "console.log(arr);\n",
+            "[2, 3, 4, 5, 8]",
+        ),
+        (
+            "go",
+            "package main\n"
+            'import "fmt"\n'
+            "func main() {\n"
+            "    arr := []int{5, 3, 8, 4, 2}\n"
+            "    n := len(arr)\n"
+            "    for i := 0; i < n - 1; i++ {\n"
+            "        for j := 0; j < n - i - 1; j++ {\n"
+            "            if arr[j] > arr[j + 1] {\n"
+            "                temp := arr[j]\n"
+            "                arr[j] = arr[j + 1]\n"
+            "                arr[j + 1] = temp\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "    fmt.Println(arr)\n"
+            "}\n",
+            "[2, 3, 4, 5, 8]",
+        ),
+        (
+            "rust",
+            "fn main() {\n"
+            "    let mut arr = vec![5, 3, 8, 4, 2];\n"
+            "    let n = arr.len();\n"
+            "    arr[0] = 1;\n"
+            '    println!("{} {}", n, arr[0]);\n'
+            "}\n",
+            "5 1",
+        ),
+    ],
+)
+def test_multilang_arrays_and_indexing_across_languages(lang: str, code: str, expected_sub: str) -> None:
+    res = simulate_code_execution(code, language=lang)
+    assert res["status"] == "ok"
+    assert res["errors_and_hints"] == []
+    assert expected_sub in res["final_output"]
+
+
+def test_out_of_bounds_array_access_emits_step_error() -> None:
+    c_oob = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int arr[] = {1, 2, 3};\n"
+        '    printf("%d\\n", arr[5]);\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    c_res = simulate_code_execution(c_oob, language="c")
+    assert any("Out of Bounds" in err["title"] for err in c_res["errors_and_hints"])
+    assert any(s["process_type"] == "STEP_ERROR" for s in c_res["steps"])
+    assert "<uninitialized:" not in c_res["final_output"]
+
+    py_oob = "arr = [1, 2, 3]\narr[4] = 9\n"
+    py_res = simulate_code_execution(py_oob, language="python")
+    assert any("Out of Bounds" in err["title"] for err in py_res["errors_and_hints"])
+    assert any(s["process_type"] == "STEP_ERROR" for s in py_res["steps"])
+
+
+def test_headless_continuation_computes_final_output_past_step_cap() -> None:
+    c_long_loop = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int total = 0;\n"
+        "    for (int i = 1; i <= 100; i++) {\n"
+        "        total += i;\n"
+        "    }\n"
+        '    printf("Sum = %d\\n", total);\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    res = simulate_code_execution(c_long_loop, language="c")
+    assert res["status"] == "ok"
+    assert res["total_steps"] == MAX_SIMULATION_STEPS
+    assert res["truncated"] is True
+    assert res["incomplete_output"] is False
+    assert res["final_output"] == "Sum = 5050\n"
+
+
+def test_uninitialized_scalar_print_never_leaks_placeholder_in_stdout() -> None:
+    c_uninit = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int x;\n"
+        '    printf("%d\\n", x);\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    res = simulate_code_execution(c_uninit, language="c")
+    assert "<uninitialized:" not in res["final_output"]
+    assert any(err["title"] == "Uninitialized Variable Read" for err in res["errors_and_hints"])
+    assert any(s["process_type"] == "STEP_ERROR" for s in res["steps"])

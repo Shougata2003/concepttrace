@@ -207,6 +207,29 @@ function AnimatedLinkedListSvg({ nodes }) {
   );
 }
 
+function parseArrayDisplayItems(valStr) {
+  if (typeof valStr !== "string") {
+    return null;
+  }
+  const trimmed = valStr.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1).trim();
+  if (!inner) {
+    return [];
+  }
+  // Keep nested matrices / strings simple: only render chips for flat primitive lists up to 16 items.
+  if (inner.includes("[") || inner.includes("{")) {
+    return null;
+  }
+  const parts = inner.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0 || parts.length > 16) {
+    return null;
+  }
+  return parts;
+}
+
 export function CodeStructureSummary({ report }) {
   const [showAll, setShowAll] = useState(false);
 
@@ -567,9 +590,15 @@ export default function ExecutionSimulator({
                 <div className="sim-pane" aria-label="Program Output pane">
                   <div className="sim-pane-header">
                     <span>Output</span>
-                    {simulation?.final_output && isCompleted && (
-                      <StatusBadge status="CONFIRMED" labelOverride="Exit 0" />
-                    )}
+                    {(simulation?.errors_and_hints?.length || 0) > 0 || activeStep?.process_type === "STEP_ERROR" ? (
+                      <StatusBadge status="FAIL" labelOverride="Trace Issue" />
+                    ) : needsInputNotice ? (
+                      <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Awaiting Input" />
+                    ) : simulation?.incomplete_output ? (
+                      <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Step Limit Reached" />
+                    ) : simulation && (isCompleted || simulation.final_output) ? (
+                      <StatusBadge status="CONFIRMED" labelOverride="Exit 0 · Static Trace" />
+                    ) : null}
                   </div>
                   {needsInputNotice && (
                     <div
@@ -848,7 +877,24 @@ export default function ExecutionSimulator({
                             {changed && <span className="updated-pill">UPDATED</span>}
                           </td>
                           <td>
-                            <code>{safeVal}</code>
+                            {(() => {
+                              const arrItems = parseArrayDisplayItems(safeVal);
+                              if (arrItems) {
+                                return arrItems.length === 0 ? (
+                                  <code>[]</code>
+                                ) : (
+                                  <div className="array-pill-row" aria-label={`Array ${name} elements`}>
+                                    {arrItems.map((el, idx) => (
+                                      <span key={`${name}-${idx}`} className="array-pill">
+                                        <span className="array-pill-idx">[{idx}]</span>
+                                        <span>{el}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                );
+                              }
+                              return <code>{safeVal}</code>;
+                            })()}
                           </td>
                         </tr>
                       );

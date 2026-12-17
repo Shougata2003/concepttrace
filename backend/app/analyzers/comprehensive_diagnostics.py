@@ -9,8 +9,10 @@ from app.analyzers.multilang_analyzer import (
     extract_multilang_evidence,
 )
 from app.engine.execution_simulator import (
+    _DECL_STMT_RE,
     _build_multilang_structure_report,
     _extract_python_structure_report,
+    _parse_array_decl_dims,
     _parse_c_style_decl_items,
     _split_top_level_args,
 )
@@ -297,9 +299,6 @@ def _check_multilang_semantics(
     issues: list[dict[str, Any]] = []
     lines = source_code.splitlines()
     spec_re = re.compile(r"%%|%[-+ 0#]*(?:\d+)?(?:\.\d+)?[hlL]*([diuoxXfFeEgGcsp])")
-    decl_re = re.compile(
-        r"^\s*(?:const\s+|static\s+|unsigned\s+|signed\s+|let(?:\s+mut)?\s+|var\s+)?(?:int|long|short|float|double|char|bool|boolean|size_t|String|string|auto|let(?:\s+mut)?|var|const)\s+(.+?)\s*;?\s*$"
-    )
     uninit_vars: set[str] = set()
     fn_ranges = [
         (int(fn["start_line"]), int(fn["end_line"]))
@@ -421,12 +420,14 @@ def _check_multilang_semantics(
             continue
 
         # Track uninitialized declarations vs assignments (skip class/struct fields)
-        decl_m = decl_re.match(stripped)
+        decl_m = _DECL_STMT_RE.match(stripped)
         if decl_m and "(" not in stripped.split("=", 1)[0]:
             if not has_classes or _inside_function_body(idx):
+                array_dims = _parse_array_decl_dims(decl_m.group(1))
                 for vname, vrhs in _parse_c_style_decl_items(decl_m.group(1)):
                     if vrhs is None:
-                        uninit_vars.add(vname)
+                        if vname not in array_dims:
+                            uninit_vars.add(vname)
                     else:
                         for ident in re.findall(r"\b([A-Za-z_]\w*)\b", vrhs):
                             if ident in uninit_vars:
@@ -494,7 +495,7 @@ def _check_multilang_semantics(
 
 
 def _build_plain_english_summary(language: str, structure: dict[str, Any]) -> str:
-    topic = structure.get("topic_classification", "Code")
+    topic = structure.get("detected_topic") or structure.get("topic_classification", "Code")
     fn_names = [f["name"] for f in structure.get("functions", [])]
     loop_count = len(structure.get("loops", []))
     cond_count = len(structure.get("conditions", []))
@@ -589,6 +590,18 @@ def run_comprehensive_diagnostics(
         evidence = ev_report.get("evidence", {})
         structure = _build_multilang_structure_report(source_code, lang, evidence)
         whats_wrong = _check_multilang_semantics(source_code, lang, evidence)
+
+    from app.analyzers.code_optimizer import _detect_topic_signals
+
+    detected_topic, _, _ = _detect_topic_signals(
+        source_code,
+        lang,
+        loops_count=len(structure.get("loops", [])),
+        has_recursion=structure.get("topic_classification") == "Recursion",
+        has_oop=structure.get("topic_classification") == "OOP & Polymorphism",
+        has_linked_list=structure.get("topic_classification") == "Linked List Traversal",
+    )
+    structure["detected_topic"] = detected_topic
 
     if structure["functions"]:
         fn_list = ", ".join(f["name"] for f in structure["functions"][:5])

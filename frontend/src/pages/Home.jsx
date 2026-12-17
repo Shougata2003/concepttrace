@@ -353,11 +353,34 @@ export default function Home({
   let outputStatus = "COUNTERFACTUAL";
   let outputLabel = "Idle";
 
+  const hasTraceIssues = (simulationSummary?.errors_and_hints || []).length > 0;
   if (hasIssues) {
     outputText = "Fix syntax or validation errors in Issues to view output.";
     outputColor = "#fca5a5";
     outputStatus = "FAIL";
     outputLabel = "Issues Found";
+  } else if (hasTraceIssues) {
+    outputStatus = "FAIL";
+    outputLabel = "Trace Issue";
+    const firstIssue = simulationSummary.errors_and_hints[0];
+    outputText = hasOutput
+      ? `${simulationSummary.final_output}\n\n[Trace Issue on Line ${firstIssue?.line_number || "?"}]: ${firstIssue?.message || "Execution stopped early."}`
+      : `Trace Issue (Line ${firstIssue?.line_number || "?"}): ${firstIssue?.message || "Execution stopped due to a runtime/bounds issue."}`;
+    outputColor = "#fca5a5";
+  } else if (needsInputNotice) {
+    outputStatus = "FOLLOWUP_REQUIRED";
+    outputLabel = "Awaiting Input";
+    outputText = hasOutput
+      ? simulationSummary.final_output
+      : `Program is waiting for stdin input (${promptList}).`;
+    outputColor = "#fcd34d";
+  } else if (simulationSummary?.incomplete_output) {
+    outputStatus = "FOLLOWUP_REQUIRED";
+    outputLabel = "Step Limit Reached";
+    outputText = hasOutput
+      ? `${simulationSummary.final_output}\n[Trace stopped cleanly at bounded execution limit]`
+      : "Bounded execution limit reached before producing output.";
+    outputColor = "#fcd34d";
   } else if (simulationSummary) {
     outputStatus = "CONFIRMED";
     outputLabel = "Exit 0 · Static Trace";
