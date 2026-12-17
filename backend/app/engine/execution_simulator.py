@@ -615,6 +615,46 @@ class _SafeExprEvaluator:
         if tok in {"null", "NULL", "nullptr", "nil", "None"}:
             return None
         if "." in tok:
+            if tok in {"Arrays.toString", "Arrays.deepToString"} and self._peek() == "(":
+                self._consume()  # '('
+                arg_val = self._parse_or() if self._peek() != ")" else []
+                if self._peek() == ")":
+                    self._consume()
+                if isinstance(arg_val, _MissingValue):
+                    return arg_val
+                return _format_display_value(arg_val, for_var=True)
+            if tok == "String.valueOf" and self._peek() == "(":
+                self._consume()
+                arg_val = self._parse_or() if self._peek() != ")" else ""
+                if self._peek() == ")":
+                    self._consume()
+                if isinstance(arg_val, _MissingValue):
+                    return arg_val
+                return _format_display_value(arg_val)
+            if tok in {"Math.max", "Math.min", "Math.abs", "Integer.parseInt", "Double.parseDouble"} and self._peek() == "(":
+                self._consume()
+                m_args: list[Any] = []
+                while self._peek() is not None and self._peek() != ")":
+                    m_args.append(self._parse_or())
+                    if self._peek() == ",":
+                        self._consume()
+                    else:
+                        break
+                if self._peek() == ")":
+                    self._consume()
+                if any(isinstance(a, _MissingValue) for a in m_args):
+                    return next(a for a in m_args if isinstance(a, _MissingValue))
+                if tok == "Math.max" and m_args:
+                    return max(m_args)
+                if tok == "Math.min" and m_args:
+                    return min(m_args)
+                if tok == "Math.abs" and m_args and isinstance(m_args[0], (int, float)):
+                    return abs(m_args[0])
+                if tok == "Integer.parseInt" and m_args:
+                    return int(str(m_args[0]).strip())
+                if tok == "Double.parseDouble" and m_args:
+                    return float(str(m_args[0]).strip())
+                return 0
             parts = tok.split(".")
             cur_obj: Any = self.env.get(parts[0])
             for attr in parts[1:]:
@@ -623,6 +663,18 @@ class _SafeExprEvaluator:
                         self._consume()
                         self._consume()
                     cur_obj = len(cur_obj)
+                    continue
+                if isinstance(cur_obj, (list, tuple)) and attr == "join" and self._peek() == "(":
+                    self._consume()  # '('
+                    sep_val = ","
+                    if self._peek() != ")":
+                        sep_raw = self._parse_or()
+                        if isinstance(sep_raw, _MissingValue):
+                            return sep_raw
+                        sep_val = str(sep_raw)
+                    if self._peek() == ")":
+                        self._consume()
+                    cur_obj = sep_val.join(_format_display_value(x) for x in cur_obj)
                     continue
                 if isinstance(cur_obj, _CstObjectRef):
                     cur_obj = cur_obj.fields.get(attr, _MissingValue((tok,), reason="uninitialized"))
@@ -1335,9 +1387,66 @@ def _derive_control_flow_role(step: dict[str, Any]) -> str:
         return "ERROR CHECK"
     if ptype == "FUNCTION_DEF":
         return "FUNCTION REGISTERED"
+    if ptype == "PREPROCESSOR":
+        return "IMPORT / INCLUDE"
     if ptype == "DECLARE":
         return "DECLARATION"
     return "STATE UPDATE"
+
+
+_OUTPUT_STMT_HINT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:printf|puts|(?:std::)?cout\s*<<|System\.out\.print(?:ln)?|console\.log|println!|print!|fmt\.Print(?:ln|f)?)\b"
+)
+
+
+def _format_import_telemetry(raw_line: str, language: str) -> tuple[str, str, str]:
+    """Return (frame_label, whats_happening, beginner_note) for any language import/include."""
+    stripped = raw_line.strip()
+    if stripped.startswith("#"):
+        inc_m = re.search(r"([<\"][^>\"]+[>\"])", stripped)
+        if inc_m:
+            target = inc_m.group(1)
+            lib_key = target[1:-1]
+            note = _STD_HEADER_NOTES.get(
+                lib_key,
+                f"Includes declarations from `{target}` for this program.",
+            )
+            return f"Include: {target}", f"Including {target}", note
+        clean = stripped.lstrip("#").strip()
+        return f"Preprocessor: {clean}", f"Directive `{clean}`", f"Applies preprocessor directive `{stripped}`."
+
+    if language in {"java", "javascript", "typescript", "go"}:
+        pkg_m = re.match(r"^package\s+([^;{\s]+)", stripped)
+        if pkg_m:
+            pkg = pkg_m.group(1).strip('"')
+            return (
+                f"Package: {pkg}",
+                f"Declaring package `{pkg}`",
+                f"Declares the `{pkg}` package scope for this file.",
+            )
+        imp_body = re.sub(r"^import\s+", "", stripped).rstrip(";").strip()
+        quoted_m = re.search(r"[\"']([^\"']+)[\"']", imp_body)
+        if language == "go" and quoted_m:
+            mod = quoted_m.group(1)
+            note = _STD_HEADER_NOTES.get(mod, f"Imports package `{mod}` for use in this program.")
+            return f"Import: {mod}", f"Importing `{mod}`", note
+        mod_name = quoted_m.group(1) if quoted_m else imp_body
+        return (
+            f"Import: {mod_name}",
+            f"Importing `{mod_name}`",
+            f"Makes `{mod_name}` classes and helpers available to this program.",
+        )
+
+    if language == "rust":
+        use_target = re.sub(r"^use\s+", "", stripped).rstrip(";").strip()
+        return (
+            f"Use: {use_target}",
+            f"Bringing `{use_target}` into scope",
+            f"Imports symbols from `{use_target}` into the current scope.",
+        )
+
+    clean_line = stripped.rstrip(";").strip()
+    return f"Import: {clean_line}", f"Loading `{clean_line}`", f"Makes declarations from `{clean_line}` available."
 
 
 def _finalize_next_lines(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1442,6 +1551,8 @@ class _PythonAstSimulator:
         self.stdout_chunks: list[str] = []
         self.truncated = False
         self.incomplete_output = False
+        self.partial_trace = False
+        self.last_term_line: int | None = None
         self.ops_count = 0
         self.next_obj_id = 1
         self.globals: dict[str, Any] = {}
@@ -1794,6 +1905,58 @@ class _PythonAstSimulator:
         raise ValueError(f"Unsupported comparison {type(op).__name__}.")
 
     def _eval_call(self, node: ast.Call, env: dict[str, Any]) -> Any:
+        if isinstance(node.func, ast.Attribute):
+            owner_expr = node.func.value
+            owner_val = self._eval_expr(owner_expr, env)
+            attr = node.func.attr
+            args = [self._eval_expr(a, env) for a in node.args]
+            if isinstance(owner_val, list):
+                if attr == "sort":
+                    rev_kw = next((kw for kw in node.keywords if kw.arg == "reverse"), None)
+                    rev = bool(self._eval_expr(rev_kw.value, env)) if rev_kw else False
+                    owner_val.sort(reverse=rev)
+                    arr_name = owner_expr.id if isinstance(owner_expr, ast.Name) else "list"
+                    self._emit(
+                        node.lineno,
+                        "DS_UPDATE",
+                        f"Sorted `{arr_name}` in place.",
+                        env,
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="SORT",
+                        timeline_tag="DS Update",
+                        timeline_detail=f"{arr_name}.sort()",
+                        jump_summary=f"Sorted {arr_name} at Line {node.lineno}",
+                        whats_happening=f"Sorting `{arr_name}` in place",
+                        beginner_note=f"Sorted `{arr_name}` in place -> `{arr_name}` is now `{_format_value(owner_val)}`.",
+                        whats_not_happening="Returns `None` and mutates the existing list directly.",
+                        changed_variables=[arr_name] if isinstance(owner_expr, ast.Name) else [],
+                    )
+                    return None
+                if attr == "append" and len(args) == 1:
+                    owner_val.append(args[0])
+                    arr_name = owner_expr.id if isinstance(owner_expr, ast.Name) else "list"
+                    self._emit(
+                        node.lineno,
+                        "DS_UPDATE",
+                        f"Appended `{_format_value(args[0])}` to `{arr_name}`.",
+                        env,
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="APPEND",
+                        timeline_tag="DS Update",
+                        timeline_detail=f"{arr_name}.append(...)",
+                        jump_summary=f"Appended to {arr_name} at Line {node.lineno}",
+                        whats_happening=f"Appending to `{arr_name}`",
+                        beginner_note=f"Appended `{_format_value(args[0])}` -> `{arr_name}` is now `{_format_value(owner_val)}`.",
+                        changed_variables=[arr_name] if isinstance(owner_expr, ast.Name) else [],
+                    )
+                    return None
+                if attr == "pop":
+                    popped = owner_val.pop(args[0]) if args else owner_val.pop()
+                    return popped
+            if isinstance(owner_val, str) and attr == "join" and len(args) == 1:
+                return owner_val.join(_format_display_value(x) for x in args[0])
+            raise ValueError(f"Unsupported call target at line {node.lineno}.")
+
         if not isinstance(node.func, ast.Name):
             raise ValueError(f"Unsupported call target at line {node.lineno}.")
         fn_name = node.func.id
@@ -1900,6 +2063,10 @@ class _PythonAstSimulator:
             return min(*args) if len(args) > 1 else min(args[0])
         if fn_name == "max":
             return max(*args) if len(args) > 1 else max(args[0])
+        if fn_name == "sorted":
+            rev_kw = next((kw for kw in node.keywords if kw.arg == "reverse"), None)
+            rev = bool(self._eval_expr(rev_kw.value, env)) if rev_kw else False
+            return sorted(args[0], reverse=rev)
 
         target = env.get(fn_name, self.globals.get(fn_name))
         if isinstance(target, _SimClass):
@@ -2067,6 +2234,46 @@ class _PythonAstSimulator:
 
     def _exec_stmt(self, stmt: ast.stmt, env: dict[str, Any]) -> None:
         self._bump_op()
+        if isinstance(stmt, ast.Import):
+            mod_names = ", ".join(alias.name for alias in stmt.names)
+            self._emit(
+                stmt.lineno,
+                "PREPROCESSOR",
+                f"Imported `{mod_names}`.",
+                env,
+                flow_phase="INITIALIZE",
+                flow_badge="IMP",
+                timeline_tag="Import",
+                timeline_detail=f"Import: {mod_names}",
+                jump_summary=f"Import: {mod_names} at Line {stmt.lineno}",
+                whats_happening=f"Importing `{mod_names}`",
+                beginner_note=f"Makes symbols from `{mod_names}` available in this module.",
+                whats_not_happening="Does not execute functions or print anything yet.",
+                call_frames=[{"depth": 0, "label": f"Import: {mod_names}", "state": "active"}],
+            )
+            return
+
+        if isinstance(stmt, ast.ImportFrom):
+            mod = stmt.module or ""
+            names = ", ".join(alias.name for alias in stmt.names)
+            imp_lbl = f"From {mod} import {names}" if mod else f"Import: {names}"
+            self._emit(
+                stmt.lineno,
+                "PREPROCESSOR",
+                f"{imp_lbl}.",
+                env,
+                flow_phase="INITIALIZE",
+                flow_badge="IMP",
+                timeline_tag="Import",
+                timeline_detail=imp_lbl,
+                jump_summary=f"{imp_lbl} at Line {stmt.lineno}",
+                whats_happening=imp_lbl,
+                beginner_note=f"Imports `{names}` from `{mod}` into scope.",
+                whats_not_happening="Does not execute functions or print anything yet.",
+                call_frames=[{"depth": 0, "label": imp_lbl, "state": "active"}],
+            )
+            return
+
         if isinstance(stmt, ast.ClassDef):
             methods = {item.name: item for item in stmt.body if isinstance(item, ast.FunctionDef)}
             env[stmt.name] = _SimClass(stmt.name, methods)
@@ -2201,7 +2408,23 @@ class _PythonAstSimulator:
             return
 
         if isinstance(stmt, ast.Expr):
-            self._eval_expr(stmt.value, env)
+            try:
+                self._eval_expr(stmt.value, env)
+            except ValueError as exc:
+                if (
+                    isinstance(stmt.value, ast.Call)
+                    and isinstance(stmt.value.func, ast.Name)
+                    and stmt.value.func.id == "print"
+                    and not isinstance(exc, _SimStaticError)
+                ):
+                    self.partial_trace = True
+                    raise _SimStaticError(
+                        "Unsupported output expression",
+                        f"Could not evaluate `print(...)` on line {stmt.lineno}: {exc}",
+                        "Use standard variables, array indexing, or basic expressions inside `print()`.",
+                        line=stmt.lineno,
+                    ) from exc
+                raise
             return
 
         if isinstance(stmt, ast.If):
@@ -2605,6 +2828,8 @@ class _PythonAstSimulator:
             self._run_default_demo_call_if_needed(tree)
             if self.steps:
                 last_line = self.steps[-1]["line_number"]
+                if tree.body and not isinstance(tree.body[-1], (ast.ClassDef, ast.FunctionDef, ast.For, ast.While)):
+                    last_line = tree.body[-1].end_lineno or last_line
                 self._emit(
                     last_line,
                     "RETURN",
@@ -2653,6 +2878,7 @@ def _simulate_multilang_cst(
             "total_steps": 0,
             "truncated": False,
             "incomplete_output": False,
+            "partial_trace": False,
             "needs_input": False,
             "input_prompts": [],
             "stdin_used": stdin_input,
@@ -2671,6 +2897,9 @@ def _simulate_multilang_cst(
     needs_input = False
     truncated = False
     incomplete_output = False
+    partial_trace = False
+    main_return_line: int | None = None
+    last_exec_line = 1
     internal_ops = 0
 
     def bump_op() -> None:
@@ -2953,18 +3182,47 @@ def _simulate_multilang_cst(
                 user_funcs[fn["name"]] = fn_entry
 
         def _scan_brace_end(start_ln_1: int) -> int:
+            return find_matching_brace(start_ln_1, len(lines))
+
+        def find_matching_brace(start_ln_idx: int, max_ln: int) -> int:
             depth = 0
             opened = False
-            for j in range(start_ln_1, len(lines) + 1):
-                for ch in lines[j - 1]:
-                    if ch == "{":
-                        depth += 1
-                        opened = True
-                    elif ch == "}":
-                        depth -= 1
-                        if opened and depth <= 0:
-                            return j
-            return start_ln_1
+            for j in range(start_ln_idx, max_ln + 1):
+                txt = lines[j - 1]
+                quote: str | None = None
+                escaped = False
+                i = 0
+                n = len(txt)
+                while i < n:
+                    ch = txt[i]
+                    if escaped:
+                        escaped = False
+                        i += 1
+                        continue
+                    if ch == "\\" and quote is not None:
+                        escaped = True
+                        i += 1
+                        continue
+                    if quote is None and ch == "/" and i + 1 < n and txt[i + 1] == "/":
+                        break
+                    if ch in ('"', "'", "`"):
+                        if quote is None:
+                            quote = ch
+                        elif quote == ch:
+                            quote = None
+                        i += 1
+                        continue
+                    if quote is None:
+                        if ch == "{":
+                            depth += 1
+                            opened = True
+                        elif ch == "}":
+                            if opened:
+                                depth -= 1
+                                if depth <= 0:
+                                    return j
+                    i += 1
+            return start_ln_idx
 
         class_registry: dict[str, dict[str, Any]] = {}
         class_hdr_re = re.compile(
@@ -3109,12 +3367,8 @@ def _simulate_multilang_cst(
         for idx, raw_line in enumerate(lines, start=1):
             if header_re.match(raw_line):
                 stripped = raw_line.strip()
-                lib_match = re.search(r"[<\"]([^>\"]+)[>\"]", stripped)
-                lib_name = lib_match.group(1) if lib_match else stripped
-                lib_desc = _STD_HEADER_NOTES.get(
-                    lib_name,
-                    f"Makes declarations from `{lib_name}` available to this program.",
-                )
+                frame_lbl, whats_h, lib_desc = _format_import_telemetry(raw_line, language)
+                tag_lbl = "Include" if stripped.startswith("#") else ("Use" if language == "rust" else "Import")
                 add_step(
                     idx,
                     "PREPROCESSOR",
@@ -3123,12 +3377,14 @@ def _simulate_multilang_cst(
                     call_stack,
                     [],
                     flow_phase="INITIALIZE",
-                    flow_badge="INC",
-                    jump_summary=f"Loaded `{lib_name}` at Line {idx}",
-                    whats_happening=f"Including Library ({lib_name})",
+                    flow_badge="INC" if stripped.startswith("#") else "IMP",
+                    timeline_tag=tag_lbl,
+                    timeline_detail=frame_lbl,
+                    jump_summary=f"{frame_lbl} at Line {idx}",
+                    whats_happening=whats_h,
                     beginner_note=lib_desc,
                     whats_not_happening="Only loads library declarations — nothing prints or executes yet.",
-                    call_frames=[{"depth": 0, "label": f"include <{lib_name}>", "state": "active"}],
+                    call_frames=[{"depth": 0, "label": frame_lbl, "state": "active"}],
                 )
 
         # Helper functions defined in file (not executed until called)
@@ -3264,21 +3520,6 @@ def _simulate_multilang_cst(
                 while pos < len(rest) and rest[pos].isspace():
                     pos += 1
             return (base_name, indices) if indices else None
-
-        def find_matching_brace(start_ln_idx: int, max_ln: int) -> int:
-            depth = 0
-            opened = False
-            for j in range(start_ln_idx, max_ln + 1):
-                txt = lines[j - 1]
-                for ch in txt:
-                    if ch == "{":
-                        depth += 1
-                        opened = True
-                    elif ch == "}":
-                        depth -= 1
-                        if opened and depth <= 0:
-                            return j
-            return start_ln_idx
 
         def find_user_call(expr_text: str) -> tuple[str, str, int, int] | None:
             """Locate a call `fn_name(args)` inside expr_text for any defined user_func."""
@@ -3583,10 +3824,11 @@ def _simulate_multilang_cst(
             owner_cls: str | None = None,
         ) -> tuple[bool, Any]:
             """Execute lines [start_ln..end_ln]. Return (returned, value)."""
-            nonlocal stdin_cursor, needs_input
+            nonlocal stdin_cursor, needs_input, partial_trace, main_return_line, last_exec_line
             ln = start_ln
             while ln <= end_ln:
                 bump_op()
+                last_exec_line = max(last_exec_line, ln)
                 raw_line = lines[ln - 1]
                 stripped = raw_line.strip()
                 if (
@@ -3599,6 +3841,72 @@ def _simulate_multilang_cst(
                     continue
 
                 evaluator = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
+
+                # Built-in library / container sort helpers (`Arrays.sort(arr)`, `std::sort(...)`, `arr.sort(...)`)
+                java_sort_m = re.match(r"^\s*Arrays\.sort\s*\((.+)\)\s*;?\s*$", stripped)
+                cpp_sort_m = re.match(r"^\s*(?:std::)?sort\s*\((.+)\)\s*;?\s*$", stripped)
+                js_sort_m = re.match(r"^\s*([A-Za-z_]\w*)\.sort\s*\((.*)\)\s*;?\s*$", stripped)
+                if java_sort_m or cpp_sort_m or js_sort_m:
+                    sorted_name: str | None = None
+                    try:
+                        if java_sort_m:
+                            sargs = _split_top_level_args(java_sort_m.group(1))
+                            cand = sargs[0].strip() if sargs else ""
+                            if cand in cur_env and isinstance(cur_env[cand], list):
+                                target_lst = cur_env[cand]
+                                if len(sargs) >= 3:
+                                    lo_i = int(eval_with_user_calls(sargs[1], ln, cur_env, cur_uninit, cur_await)[0])
+                                    hi_i = int(eval_with_user_calls(sargs[2], ln, cur_env, cur_uninit, cur_await)[0])
+                                    target_lst[lo_i:hi_i] = sorted(target_lst[lo_i:hi_i])
+                                else:
+                                    target_lst.sort()
+                                sorted_name = cand
+                        elif cpp_sort_m:
+                            sargs = _split_top_level_args(cpp_sort_m.group(1))
+                            if sargs:
+                                a0 = sargs[0].strip()
+                                vec_m2 = re.match(r"^([A-Za-z_]\w*)\.begin\s*\(\s*\)$", a0)
+                                if vec_m2 and vec_m2.group(1) in cur_env and isinstance(cur_env[vec_m2.group(1)], list):
+                                    cur_env[vec_m2.group(1)].sort()
+                                    sorted_name = vec_m2.group(1)
+                                elif a0 in cur_env and isinstance(cur_env[a0], list):
+                                    if len(sargs) >= 2 and re.match(rf"^{re.escape(a0)}\s*\+\s*(.+)$", sargs[1].strip()):
+                                        cnt_expr2 = re.match(rf"^{re.escape(a0)}\s*\+\s*(.+)$", sargs[1].strip()).group(1)
+                                        hi_i = int(eval_with_user_calls(cnt_expr2, ln, cur_env, cur_uninit, cur_await)[0])
+                                        cur_env[a0][:hi_i] = sorted(cur_env[a0][:hi_i])
+                                    else:
+                                        cur_env[a0].sort()
+                                    sorted_name = a0
+                        elif js_sort_m and js_sort_m.group(1) in cur_env and isinstance(cur_env[js_sort_m.group(1)], list):
+                            cand = js_sort_m.group(1)
+                            cur_env[cand].sort()
+                            sorted_name = cand
+                    except Exception:
+                        sorted_name = None
+
+                    if sorted_name is not None:
+                        arr_disp = _format_display_value(cur_env[sorted_name], for_var=True)
+                        call_lbl = stripped.rstrip(";").strip()
+                        add_step(
+                            ln,
+                            "DS_UPDATE",
+                            f"Sorted `{sorted_name}` in place via `{call_lbl}`.",
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
+                            call_stack,
+                            [],
+                            flow_phase="BODY_EXECUTE",
+                            flow_badge="SORT",
+                            timeline_tag="DS Update",
+                            timeline_detail=f"sort({sorted_name})",
+                            jump_summary=f"Sorted `{sorted_name}` at Line {ln}",
+                            whats_happening=f"Sorting `{sorted_name}`",
+                            beginner_note=f"Sorted `{sorted_name}` in ascending order -> `{sorted_name}` is now `{arr_disp}`.",
+                            whats_not_happening="No console output is printed by sorting in place.",
+                            changed_variables=[sorted_name],
+                            call_frames=snapshot_frames(),
+                        )
+                        ln += 1
+                        continue
 
                 # 0. OOP Instantiation (`Employee emp = new PermanentEmployee();` or `let emp = new Sub();`)
                 oop_m = oop_new_re.match(stripped)
@@ -3824,6 +4132,7 @@ def _simulate_multilang_cst(
                 try:
                     printed, missing_in_print = _extract_multilang_print(stripped, evaluator)
                 except _SimStaticError as err:
+                    partial_trace = True
                     add_step(
                         ln,
                         "STEP_ERROR",
@@ -3838,6 +4147,59 @@ def _simulate_multilang_cst(
                         beginner_note=err.message,
                         whats_not_happening="Output could not be formatted cleanly.",
                         step_error=err.to_dict(),
+                        call_frames=snapshot_frames(),
+                    )
+                    ln += 1
+                    continue
+                except Exception as exc:
+                    partial_trace = True
+                    err_obj = _SimStaticError(
+                        "Unsupported output expression",
+                        f"Could not evaluate output expression on line {ln}: {exc}",
+                        "Simplify the expression or pass standard variables, indexed elements, or formatted strings.",
+                        line=ln,
+                    )
+                    add_step(
+                        ln,
+                        "STEP_ERROR",
+                        err_obj.message,
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
+                        call_stack,
+                        [],
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="ERR",
+                        jump_summary=f"Error at Line {ln}: {err_obj.title}",
+                        whats_happening=err_obj.title,
+                        beginner_note=err_obj.message,
+                        whats_not_happening="Output expression could not be evaluated statically.",
+                        step_error=err_obj.to_dict(),
+                        call_frames=snapshot_frames(),
+                    )
+                    ln += 1
+                    continue
+
+                if printed is None and _OUTPUT_STMT_HINT_RE.search(stripped):
+                    partial_trace = True
+                    err_obj = _SimStaticError(
+                        "Unsupported output expression",
+                        f"Could not statically parse output call on line {ln}: `{stripped}`.",
+                        "Keep the output statement on one line using supported formatting helpers.",
+                        line=ln,
+                    )
+                    add_step(
+                        ln,
+                        "STEP_ERROR",
+                        err_obj.message,
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
+                        call_stack,
+                        [],
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="ERR",
+                        jump_summary=f"Error at Line {ln}: {err_obj.title}",
+                        whats_happening=err_obj.title,
+                        beginner_note=err_obj.message,
+                        whats_not_happening="Console output was skipped because the call syntax was unsupported.",
+                        step_error=err_obj.to_dict(),
                         call_frames=snapshot_frames(),
                     )
                     ln += 1
@@ -3881,6 +4243,8 @@ def _simulate_multilang_cst(
                 # C. Return statement (supports recursive expansion + unwinding + halting condition)
                 ret_match = ret_re.match(stripped)
                 if ret_match:
+                    if cur_fn_name == "main" or cur_fn_name == func_name:
+                        main_return_line = ln
                     ret_expr = (ret_match.group(1) or "").strip()
                     if ret_expr:
                         ret_val, already_emitted = eval_with_user_calls(
@@ -3935,7 +4299,9 @@ def _simulate_multilang_cst(
                 # D. Bounded `for (init; cond; update)` / Go `for init; cond; update {` loops
                 for_m = for_c_re.match(stripped)
                 if for_m:
-                    block_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
+                    has_brace = "{" in raw_line or (ln < end_ln and lines[ln].strip().startswith("{"))
+                    block_end = find_matching_brace(ln, end_ln) if has_brace else min(ln + 1, end_ln)
+                    last_exec_line = max(last_exec_line, block_end)
                     g_init = for_m.group(1) if for_m.group(1) is not None else for_m.group(4)
                     g_cond = for_m.group(2) if for_m.group(2) is not None else for_m.group(5)
                     g_upd = for_m.group(3) if for_m.group(3) is not None else for_m.group(6)
@@ -4028,6 +4394,11 @@ def _simulate_multilang_cst(
                                         rval = ev_loop.eval(rhs)
                                         if isinstance(rval, (int, float)):
                                             cur_env[v] = cur_env[v] + rval if op == "+=" else cur_env[v] - rval
+                                else:
+                                    uv, urhs = upd_part.split("=", 1)
+                                    uv = uv.strip()
+                                    if re.fullmatch(r"[A-Za-z_]\w*", uv):
+                                        cur_env[uv] = eval_decl_rhs(urhs, ln, cur_env, cur_uninit, cur_await)
                         back_state = {"iteration": it_num, "condition": cond_part or "true", "status": "looping_back"}
                         add_step(
                             block_end,
@@ -4051,7 +4422,9 @@ def _simulate_multilang_cst(
                 # E. Bounded `while (cond)` loops
                 while_m = while_re.match(stripped)
                 if while_m:
-                    block_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
+                    has_brace = "{" in raw_line or (ln < end_ln and lines[ln].strip().startswith("{"))
+                    block_end = find_matching_brace(ln, end_ln) if has_brace else min(ln + 1, end_ln)
+                    last_exec_line = max(last_exec_line, block_end)
                     cond_part = while_m.group(1).strip()
                     it_num = 0
                     while True:
@@ -4149,7 +4522,9 @@ def _simulate_multilang_cst(
                         return True, None
                     cond_eval = _eval_condition_display(cond_expr, cur_env)
                     taken = True if isinstance(cond_val, _MissingValue) else bool(cond_val)
-                    if_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
+                    has_if_brace = "{" in raw_line or (ln < end_ln and lines[ln].strip().startswith("{"))
+                    if_end = find_matching_brace(ln, end_ln) if has_if_brace else min(ln + 1, end_ln)
+                    last_exec_line = max(last_exec_line, if_end)
                     else_start = None
                     else_end = if_end
                     if if_end < end_ln and lines[if_end].strip().startswith("else"):
@@ -4616,21 +4991,33 @@ def _simulate_multilang_cst(
             )
 
         if steps and steps[-1]["flow_phase"] != "TERMINATE":
+            if main_return_line is not None:
+                term_line = main_return_line
+            elif main_fn is not None:
+                term_line = main_fn["end_line"]
+            elif entry_fn is not None and not has_top_level_exec:
+                term_line = entry_fn["end_line"]
+            else:
+                term_line = max(last_exec_line, steps[-1]["line_number"])
+            term_line = max(1, min(term_line, max(len(lines), 1)))
+            term_vars = snapshot_vars(top_env, top_uninit, top_await)
+            if not term_vars and steps:
+                term_vars = dict(steps[-1]["variables"])
             add_step(
-                steps[-1]["line_number"],
+                term_line,
                 "RETURN",
                 "Program execution completed cleanly.",
-                snapshot_vars(top_env, top_uninit, top_await),
+                term_vars,
                 ["<program>"],
                 [],
                 flow_phase="TERMINATE",
                 flow_badge="END",
-                jump_summary="Program finished -> End of trace",
+                jump_summary=f"Program finished at Line {term_line} -> End of trace",
                 whats_happening="Program Execution Complete",
                 beginner_note=(
                     "Trace reached the end, though exact input-dependent outputs wait on Program Input (`stdin`)."
                     if needs_input
-                    else "All statements executed cleanly and the program exited."
+                    else "Execution reached the end of the program cleanly and exited."
                 ),
                 whats_not_happening="No further statements remain to execute.",
                 call_frames=[{"depth": 0, "label": f"{func_name}() finished", "state": "returning"}],
@@ -4644,6 +5031,7 @@ def _simulate_multilang_cst(
         "total_steps": len(steps),
         "truncated": truncated,
         "incomplete_output": incomplete_output,
+        "partial_trace": partial_trace,
         "needs_input": needs_input,
         "input_prompts": input_prompts,
         "stdin_used": stdin_input,
@@ -4671,6 +5059,7 @@ def simulate_code_execution(
             "total_steps": 0,
             "truncated": False,
             "incomplete_output": False,
+            "partial_trace": False,
             "needs_input": False,
             "input_prompts": [],
             "stdin_used": stdin_input,
@@ -4723,6 +5112,7 @@ def simulate_code_execution(
             "total_steps": len(simulator.steps),
             "truncated": simulator.truncated,
             "incomplete_output": simulator.incomplete_output,
+            "partial_trace": simulator.partial_trace,
             "needs_input": simulator.needs_input,
             "input_prompts": simulator.input_prompts,
             "stdin_used": stdin_input,
@@ -4739,6 +5129,7 @@ def simulate_code_execution(
         "total_steps": len(simulator.steps),
         "truncated": simulator.truncated,
         "incomplete_output": simulator.incomplete_output,
+        "partial_trace": simulator.partial_trace,
         "needs_input": simulator.needs_input,
         "input_prompts": simulator.input_prompts,
         "stdin_used": stdin_input,

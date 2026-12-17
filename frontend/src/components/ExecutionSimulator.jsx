@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 import CodeEditor from "./CodeEditor.jsx";
 import StatusBadge from "./StatusBadge.jsx";
@@ -405,8 +405,22 @@ export default function ExecutionSimulator({
   const [stepIndex, setStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const codeBodyRef = useRef(null);
 
   const safeStepIndex = totalSteps > 0 ? Math.min(Math.max(0, stepIndex), totalSteps - 1) : 0;
+
+  useEffect(() => {
+    if (editMode || !codeBodyRef.current) {
+      return;
+    }
+    const container = codeBodyRef.current;
+    const activeEl = container.querySelector(".sim-code-line-active");
+    if (activeEl) {
+      const targetTop =
+        activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+      container.scrollTop = Math.max(0, targetTop);
+    }
+  }, [safeStepIndex, editMode, totalSteps]);
 
   useEffect(() => {
     setStepIndex(0);
@@ -475,6 +489,14 @@ export default function ExecutionSimulator({
     Boolean(simulation?.needs_input) && !String(simulation?.stdin_used || "").trim();
   const inputPromptsList = Array.isArray(simulation?.input_prompts) ? simulation.input_prompts : [];
   const promptText = inputPromptsList.map((p) => formatJsxValue(p)).join(", ") || "program inputs";
+
+  const currentStdout = activeStep?.stdout_snapshot ? String(activeStep.stdout_snapshot) : "";
+  const prevStdout = prevStep?.stdout_snapshot ? String(prevStep.stdout_snapshot) : "";
+  const stdoutUpdated = Boolean(activeStep) && currentStdout !== prevStdout && currentStdout.length > 0;
+  const hasTraceIssue =
+    Boolean(simulation?.partial_trace) ||
+    (Array.isArray(simulation?.errors_and_hints) && simulation.errors_and_hints.length > 0) ||
+    activeStep?.process_type === "STEP_ERROR";
 
   const handlePrimaryNextOrRestart = () => {
     setIsPlaying(false);
@@ -555,7 +577,7 @@ export default function ExecutionSimulator({
                     </span>
                   )}
                 </div>
-                <div className="sim-code-body">
+                <div ref={codeBodyRef} className="sim-code-body">
                   {codeLines.map((line, idx) => {
                     const lineNo = idx + 1;
                     const lineTokens = tokenLines[idx] || [];
@@ -589,16 +611,27 @@ export default function ExecutionSimulator({
               <div className="sim-right-stack">
                 <div className="sim-pane" aria-label="Program Output pane">
                   <div className="sim-pane-header">
-                    <span>Output</span>
-                    {(simulation?.errors_and_hints?.length || 0) > 0 || activeStep?.process_type === "STEP_ERROR" ? (
-                      <StatusBadge status="FAIL" labelOverride="Trace Issue" />
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+                      <span>Output</span>
+                      {stdoutUpdated && <span className="updated-pill">Updated</span>}
+                    </div>
+                    {hasTraceIssue ? (
+                      <StatusBadge
+                        status="FAIL"
+                        labelOverride={simulation?.partial_trace ? "Partial Trace" : "Trace Issue"}
+                      />
                     ) : needsInputNotice ? (
                       <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Awaiting Input" />
+                    ) : !isCompleted ? (
+                      <StatusBadge
+                        status="COUNTERFACTUAL"
+                        labelOverride={`Running · Step ${safeStepIndex + 1}/${totalSteps}`}
+                      />
                     ) : simulation?.incomplete_output ? (
                       <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Step Limit Reached" />
-                    ) : simulation && (isCompleted || simulation.final_output) ? (
+                    ) : (
                       <StatusBadge status="CONFIRMED" labelOverride="Exit 0 · Static Trace" />
-                    ) : null}
+                    )}
                   </div>
                   {needsInputNotice && (
                     <div
@@ -610,8 +643,14 @@ export default function ExecutionSimulator({
                       <strong>Run With Input</strong>.
                     </div>
                   )}
-                  <pre className="sim-output-box" aria-live="polite">
-                    {activeStep?.stdout_snapshot || ""}
+                  <pre
+                    className={`sim-output-box${!currentStdout ? " sim-output-muted" : ""}`}
+                    aria-live="polite"
+                  >
+                    {currentStdout ||
+                      (isCompleted
+                        ? "Program finished with no console output."
+                        : "No output yet — step forward to execute print statements.")}
                   </pre>
                 </div>
 

@@ -87,6 +87,7 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
         "total_steps": sim_result.get("total_steps", 0),
         "truncated": bool(sim_result.get("truncated", False)),
         "incomplete_output": bool(sim_result.get("incomplete_output", False)),
+        "partial_trace": bool(sim_result.get("partial_trace", False)),
         "needs_input": bool(sim_result.get("needs_input", False)),
         "input_prompts": sim_result.get("input_prompts", []),
         "errors_and_hints": sim_result.get("errors_and_hints", []),

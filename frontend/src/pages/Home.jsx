@@ -353,43 +353,45 @@ export default function Home({
   let outputStatus = "COUNTERFACTUAL";
   let outputLabel = "Idle";
 
-  const hasTraceIssues = (simulationSummary?.errors_and_hints || []).length > 0;
+  const hasTraceIssues =
+    Boolean(simulationSummary?.partial_trace) ||
+    (simulationSummary?.errors_and_hints || []).length > 0;
   if (hasIssues) {
     outputText = "Fix syntax or validation errors in Issues to view output.";
-    outputColor = "#fca5a5";
+    outputColor = "var(--accent-red)";
     outputStatus = "FAIL";
     outputLabel = "Issues Found";
   } else if (hasTraceIssues) {
     outputStatus = "FAIL";
-    outputLabel = "Trace Issue";
-    const firstIssue = simulationSummary.errors_and_hints[0];
+    outputLabel = simulationSummary?.partial_trace ? "Partial Trace" : "Trace Issue";
+    const firstIssue = (simulationSummary?.errors_and_hints || [])[0];
     outputText = hasOutput
-      ? `${simulationSummary.final_output}\n\n[Trace Issue on Line ${firstIssue?.line_number || "?"}]: ${firstIssue?.message || "Execution stopped early."}`
-      : `Trace Issue (Line ${firstIssue?.line_number || "?"}): ${firstIssue?.message || "Execution stopped due to a runtime/bounds issue."}`;
-    outputColor = "#fca5a5";
+      ? `${simulationSummary.final_output}\n\n[${outputLabel} on Line ${firstIssue?.line_number || "?"}]: ${firstIssue?.message || "Execution stopped early."}`
+      : `${outputLabel} (Line ${firstIssue?.line_number || "?"}): ${firstIssue?.message || "Execution stopped due to a runtime/bounds issue."}`;
+    outputColor = "var(--accent-red)";
   } else if (needsInputNotice) {
     outputStatus = "FOLLOWUP_REQUIRED";
     outputLabel = "Awaiting Input";
     outputText = hasOutput
       ? simulationSummary.final_output
       : `Program is waiting for stdin input (${promptList}).`;
-    outputColor = "#fcd34d";
+    outputColor = "var(--accent-amber)";
   } else if (simulationSummary?.incomplete_output) {
     outputStatus = "FOLLOWUP_REQUIRED";
     outputLabel = "Step Limit Reached";
     outputText = hasOutput
       ? `${simulationSummary.final_output}\n[Trace stopped cleanly at bounded execution limit]`
       : "Bounded execution limit reached before producing output.";
-    outputColor = "#fcd34d";
+    outputColor = "var(--accent-amber)";
   } else if (simulationSummary) {
     outputStatus = "CONFIRMED";
     outputLabel = "Exit 0 · Static Trace";
     if (hasOutput) {
       outputText = simulationSummary.final_output;
-      outputColor = "#86efac";
+      outputColor = "var(--stdout-text)";
     } else {
-      outputText = "No console output produced";
-      outputColor = "var(--text-secondary)";
+      outputText = "Program finished with no console output.";
+      outputColor = "var(--stdout-muted)";
     }
   }
 

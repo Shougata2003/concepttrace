@@ -52,7 +52,11 @@
   --frame-wait-bg: #18181b;
   --frame-wait-border: #27272a;
   --stdout-bg: #09090b;
-  --stdout-text: #86efac;
+  --stdout-border: #27272a;
+  --stdout-text: #fafafa;
+  --stdout-muted: #71717a;
+  --var-changed-bg: rgba(245, 158, 11, 0.16);
+  --var-changed-text: #fde68a;
 
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
@@ -110,8 +114,12 @@
   --frame-active-text: #065f46;
   --frame-wait-bg: #f8fafc;
   --frame-wait-border: #e4e4e7;
-  --stdout-bg: #09090b;
-  --stdout-text: #86efac;
+  --stdout-bg: #f8fafc;
+  --stdout-border: #e4e4e7;
+  --stdout-text: #0f172a;
+  --stdout-muted: #64748b;
+  --var-changed-bg: rgba(245, 158, 11, 0.16);
+  --var-changed-text: #92400e;
 }
 
 *,
@@ -1303,7 +1311,7 @@ textarea {
   margin: 0;
   padding: 0.8rem;
   border-radius: 8px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--stdout-border);
   background: var(--stdout-bg);
   color: var(--stdout-text);
   font-family: var(--font-mono);
@@ -1313,8 +1321,8 @@ textarea {
 }
 
 .var-changed {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fde68a;
+  background: var(--var-changed-bg);
+  color: var(--var-changed-text);
   font-weight: 700;
 }
 
@@ -1723,11 +1731,14 @@ textarea {
 }
 
 .sim-code-body {
+  position: relative;
   padding: 0.5rem 0;
   font-family: var(--font-mono);
   font-size: 15px;
   line-height: 1.75;
   letter-spacing: 0.01em;
+  max-height: 360px;
+  overflow-y: auto;
   overflow-x: auto;
   flex: 1;
 }
@@ -1760,13 +1771,20 @@ textarea {
   margin: 0;
   padding: 0.85rem 1rem;
   min-height: 92px;
+  max-height: 170px;
+  overflow-y: auto;
   background: var(--stdout-bg);
   color: var(--stdout-text);
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 14.5px;
   line-height: 1.65;
   white-space: pre-wrap;
   flex: 1;
+}
+
+.sim-output-muted {
+  color: var(--stdout-muted);
+  font-style: italic;
 }
 
 .sim-calls-body {

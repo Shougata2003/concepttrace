@@ -719,3 +719,172 @@ def test_uninitialized_scalar_print_never_leaks_placeholder_in_stdout() -> None:
     assert "<uninitialized:" not in res["final_output"]
     assert any(err["title"] == "Uninitialized Variable Read" for err in res["errors_and_hints"])
     assert any(s["process_type"] == "STEP_ERROR" for s in res["steps"])
+
+
+def test_java_bubble_sort_post_loop_arrays_tostring_and_telemetry() -> None:
+    java_bubble = (
+        "import java.util.Arrays;\n"
+        "\n"
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        int[] arr = {5, 3, 8, 4, 2};\n"
+        "        int n = arr.length;\n"
+        "        for (int i = 0; i < n - 1; i++) {\n"
+        "            for (int j = 0; j < n - i - 1; j++) {\n"
+        "                if (arr[j] > arr[j + 1]) {\n"
+        "                    int temp = arr[j];\n"
+        "                    arr[j] = arr[j + 1];\n"
+        "                    arr[j + 1] = temp;\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        '        System.out.println("Sorted array: " + Arrays.toString(arr));\n'
+        "    }\n"
+        "}\n"
+    )
+    res = simulate_code_execution(java_bubble, language="java")
+    assert res["status"] == "ok"
+    assert res["errors_and_hints"] == []
+    assert res["partial_trace"] is False
+    assert res["final_output"].strip() == "Sorted array: [2, 3, 4, 5, 8]"
+
+    steps = res["steps"]
+    assert steps
+    first_frame_lbl = steps[0]["call_frames"][0]["label"]
+    assert "include <import" not in first_frame_lbl.lower()
+    assert first_frame_lbl == "Import: java.util.Arrays"
+
+    term_step = steps[-1]
+    assert term_step["flow_phase"] == "TERMINATE"
+    assert term_step["line_number"] == 17
+    assert term_step["stdout_snapshot"] == res["final_output"]
+
+    for step in steps:
+        assert step["beginner_note"].strip()
+        assert step["whats_happening"].strip()
+        assert step["whats_not_happening"].strip()
+        assert step["control_flow_role"].strip()
+        assert step["timeline_tag"].strip()
+        assert step["timeline_detail"].strip()
+        assert step["call_frames"]
+
+
+def test_java_bubble_sort_post_loop_print_loop_and_arrays_sort() -> None:
+    java_loop_print = (
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        int[] arr = {5, 3, 8, 4, 2};\n"
+        "        int n = arr.length;\n"
+        "        for (int i = 0; i < n - 1; i++) {\n"
+        "            for (int j = 0; j < n - i - 1; j++) {\n"
+        "                if (arr[j] > arr[j + 1]) {\n"
+        "                    int temp = arr[j];\n"
+        "                    arr[j] = arr[j + 1];\n"
+        "                    arr[j + 1] = temp;\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        '        System.out.print("Sorted array: ");\n'
+        "        for (int i = 0; i < n; i++) {\n"
+        '            System.out.print(arr[i] + " ");\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    res_loop = simulate_code_execution(java_loop_print, language="java")
+    assert res_loop["status"] == "ok"
+    assert res_loop["errors_and_hints"] == []
+    assert res_loop["final_output"].strip() == "Sorted array: 2 3 4 5 8"
+
+    java_arrays_sort = (
+        "import java.util.Arrays;\n"
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        int[] arr = {5, 3, 8, 4, 2};\n"
+        "        Arrays.sort(arr);\n"
+        "        System.out.println(Arrays.toString(arr));\n"
+        "    }\n"
+        "}\n"
+    )
+    res_builtin = simulate_code_execution(java_arrays_sort, language="java")
+    assert res_builtin["status"] == "ok"
+    assert res_builtin["errors_and_hints"] == []
+    assert res_builtin["final_output"].strip() == "[2, 3, 4, 5, 8]"
+
+
+@pytest.mark.parametrize(
+    ("lang", "code", "expected_out", "expected_import_prefix"),
+    [
+        (
+            "cpp",
+            "#include <iostream>\n"
+            "#include <algorithm>\n"
+            "int main() {\n"
+            "    int arr[] = {5, 3, 8, 4, 2};\n"
+            "    std::sort(arr, arr + 5);\n"
+            '    std::cout << arr << std::endl;\n'
+            "    return 0;\n"
+            "}\n",
+            "[2, 3, 4, 5, 8]",
+            "Include: <iostream>",
+        ),
+        (
+            "javascript",
+            "let arr = [5, 3, 8, 4, 2];\n"
+            "arr.sort();\n"
+            "console.log(arr);\n",
+            "[2, 3, 4, 5, 8]",
+            None,
+        ),
+        (
+            "rust",
+            "use std::io;\n"
+            "fn main() {\n"
+            "    let mut arr = vec![5, 3, 8, 4, 2];\n"
+            "    arr[0] = 2;\n"
+            '    println!("{:?}", arr);\n'
+            "}\n",
+            "[2, 3, 8, 4, 2]",
+            "Use: std::io",
+        ),
+        (
+            "go",
+            "package main\n"
+            'import "fmt"\n'
+            "func main() {\n"
+            "    arr := []int{5, 3, 8, 4, 2}\n"
+            "    fmt.Println(arr)\n"
+            "}\n",
+            "[5, 3, 8, 4, 2]",
+            "Package: main",
+        ),
+    ],
+)
+def test_multilang_array_output_and_import_labels(
+    lang: str,
+    code: str,
+    expected_out: str,
+    expected_import_prefix: str | None,
+) -> None:
+    res = simulate_code_execution(code, language=lang)
+    assert res["status"] == "ok"
+    assert res["errors_and_hints"] == []
+    assert expected_out in res["final_output"]
+    if expected_import_prefix is not None:
+        assert res["steps"][0]["call_frames"][0]["label"] == expected_import_prefix
+
+
+def test_unsupported_output_expression_sets_partial_trace_and_step_error() -> None:
+    bad_java_out = (
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        System.out.println(\n"
+        '            "split" + 1\n'
+        "        );\n"
+        "    }\n"
+        "}\n"
+    )
+    res = simulate_code_execution(bad_java_out, language="java")
+    assert res["partial_trace"] is True
+    assert any(err["title"] == "Unsupported output expression" for err in res["errors_and_hints"])
+    assert any(s["process_type"] == "STEP_ERROR" for s in res["steps"])
