@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { getAuthConfig, googleSignIn, signIn, signUp } from "../services/api.js";
+import { useState } from "react";
+import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 
 const SUPPORTED_LANGUAGES = [
   "Python",
@@ -12,296 +12,303 @@ const SUPPORTED_LANGUAGES = [
   "TypeScript",
 ];
 
-const PIPELINE_STEPS = [
+const VISUAL_PILLARS = [
   {
-    id: "how-it-works",
-    kicker: "Step 01",
-    title: "Analyze & Optimize",
-    body: "Paste code to map its AST structure, detect the topic or DSA pattern, inspect Time and Space complexity, and get a cleaner equivalent version.",
+    id: "analyze",
+    accentCls: "pillar-accent-emerald",
+    kicker: "01 · Analyze",
+    title: "Static AST Inspection",
+    body: "Parse syntax trees across 8 languages, flag pointer or bounds issues, and classify DSA patterns.",
+    chipLeft: "Topic: Dynamic Programming",
+    chipRight: "0 Issues",
   },
   {
-    id: "trace-simulate",
-    kicker: "Step 02",
-    title: "Trace & Simulate",
-    body: "Step through every line with clear function-call, loop, condition, and DP state-transition labels.",
+    id: "optimize",
+    accentCls: "pillar-accent-blue",
+    kicker: "02 · Optimize",
+    title: "Big-O Verification",
+    body: "Compare current Time and Space estimates against syntax-checked, output-verified improvements.",
+    chipLeft: "O(2^n) → O(n)",
+    chipRight: "Output Verified",
   },
   {
-    id: "prove-audit",
-    kicker: "Step 03",
-    title: "Prove & Audit",
-    body: "Answer a targeted counterfactual question to generate a plain-English Evidence Proof linked directly to your code lines.",
-  },
-];
-
-const OUTCOME_CARDS = [
-  {
-    num: "01",
-    title: "Line-Level Diagnostics & Fix Hints",
-    body: "Static syntax, pointer, bounds, and variable checks across 8 languages with direct fix guidance.",
+    id: "simulate",
+    accentCls: "pillar-accent-amber",
+    kicker: "03 · Simulate",
+    title: "Line-by-Line Trace",
+    body: "Watch call frames expand, loops iterate, DP tables transition, and stdout update safely.",
+    chipLeft: "DP State Transition",
+    chipRight: "L6 → L7",
   },
   {
-    num: "02",
-    title: "Verified Proof of Concept Mastery",
-    body: "Every verdict links directly to examined code lines, rubric invariants, and your written reasoning.",
-  },
-  {
-    num: "03",
-    title: "Big-O Complexity & Optimization",
-    body: "Compare original Time and Space estimates against syntax-verified, output-checked optimization suggestions.",
-  },
-  {
-    num: "04",
-    title: "Gap & Coverage Visibility",
-    body: "See missed edge cases, untested concepts, and exact recommended next steps in one timeline.",
+    id: "prove",
+    accentCls: "pillar-accent-violet",
+    kicker: "04 · Prove",
+    title: "Auditable Logic Proof",
+    body: "Answer counterfactual code probes tied directly to source spans and plain-English rubric checks.",
+    chipLeft: "2 / 2 Checks Passed",
+    chipRight: "90% Verified",
   },
 ];
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PREVIEW_STAGES = [
+  {
+    id: "analyze",
+    label: "1. Analyze",
+    heading: "Static AST & Topic Classification",
+    badge: "Linked List · 0 Issues",
+    bullets: [
+      "Valid Python syntax with bounded AST depth and node caps.",
+      "Detected class Node.__init__ (L1–L4) and traverse(head) (L6–L10).",
+      "Pointer guard `while temp.next is not None:` matched on line 8.",
+    ],
+    language: "python",
+    code: `class Node:\n    def __init__(self, data):\n        self.data = data\n        self.next = None\n\ndef traverse(head):\n    temp = head\n    while temp.next is not None:\n        print(temp.data)\n        temp = temp.next`,
+    consoleLine: "$ analyze -> 2 concepts detected (linked_list_traversal, loops, functions)",
+  },
+  {
+    id: "optimize",
+    label: "2. Optimize",
+    labelTitle: "Big-O Speedup Verification",
+    heading: "Original vs. Iterative DP Suggestion",
+    badge: "O(2^n) → O(n) · Output Verified",
+    bullets: [
+      "Original recursion branches twice per call without memoization: Time O(2^n), Space O(n).",
+      "Iterative rolling DP computes the same output in one linear pass: Time O(n), Space O(1).",
+      "Both versions verified to emit identical stdout (`8`) across bounded execution traces.",
+    ],
+    language: "python",
+    code: `def fib(n):\n    if n <= 1:\n        return n\n    prev_val, curr_val = 0, 1\n    for _ in range(2, n + 1):\n        prev_val, curr_val = curr_val, prev_val + curr_val\n    return curr_val\nprint(fib(6))`,
+    consoleLine: "$ stdout verified: 8 === 8 (static parse + bounded trace passed)",
+  },
+  {
+    id: "simulate",
+    label: "3. Simulate",
+    heading: "Call Frames, Variables & Stdout",
+    badge: "OVERRIDE · Dynamic Dispatch",
+    bullets: [
+      "Active Line 12: `salary = basicSalary + allowance` sets `salary = 40000`.",
+      "Call stack: `Main.main()` (waiting) → `PermanentEmployee.calculateSalary()` (active).",
+      "Control-flow tag explicitly highlights polymorphic override resolution.",
+    ],
+    language: "java",
+    code: `class PermanentEmployee extends Employee {\n    int basicSalary = 30000;\n    int allowance = 10000;\n    @Override\n    void calculateSalary() {\n        salary = basicSalary + allowance;\n        System.out.println("Permanent Employee Salary: " + salary);\n    }\n}`,
+    consoleLine: "stdout> Permanent Employee Salary: 40000",
+  },
+  {
+    id: "probe",
+    label: "4. Probe",
+    heading: "Counterfactual Reasoning Probe",
+    badge: "COUNTERFACTUAL · LL_PREDICT_01",
+    bullets: [
+      "Mutates `while temp.next is not None:` → `while temp is not None:` to isolate edge behavior.",
+      "Checks three causal invariants: tail node printed, `temp == None` exit, and `head = None` safety.",
+      "Routes partial or terse responses to a concrete node trace follow-up instead of false negatives.",
+    ],
+    language: "python",
+    code: `def traverse(head):\n    temp = head\n-   while temp.next is not None:\n+   while temp is not None:\n        print(temp.data)\n        temp = temp.next`,
+    consoleLine: "probe> Trace [10] -> [20] -> None: what changes at tail node and head = None?",
+  },
+  {
+    id: "report",
+    label: "5. Report",
+    heading: "5-Step Auditable Evidence Proof",
+    badge: "Fully Verified Proof · 90% Verified",
+    bullets: [
+      "Step 1–2: Exact syntax-highlighted lines paired with the counterfactual question asked.",
+      "Step 3–4: Structured reasoning excerpt matched against individual rubric invariants.",
+      "Step 5: Educator review controls and clear recommendation for untested concepts.",
+    ],
+    language: "python",
+    code: `# Proof Chain #1 (linked_list_traversal)\n# Lines 6-10 -> Question LL_PREDICT_01\n# Check 1 (INV_1): Final node printed [SATISFIED]\n# Check 2 (INV_2): Exits at temp == None [SATISFIED]\n# Check 3 (INV_3): Empty list head=None safe [SATISFIED]`,
+    consoleLine: "proof> traceability_complete = true · 5 proof edges verified",
+  },
+];
 
-function getPasswordStrengthHint(password) {
-  if (!password) {
-    return {
-      text: "Minimum 8 characters",
-      color: "var(--text-muted)",
-    };
-  }
-  if (password.length < 8) {
-    const remaining = 8 - password.length;
-    return {
-      text: `Minimum 8 characters (${remaining} more character${remaining === 1 ? "" : "s"} needed)`,
-      color: "var(--accent-amber)",
-    };
-  }
-  if (password.length < 12) {
-    return {
-      text: "Meets minimum 8 characters — good length",
-      color: "var(--accent-blue)",
-    };
-  }
-  return {
-    text: `Strong password length (${password.length} characters)`,
-    color: "var(--accent-green)",
-  };
+const OUTCOME_HIGHLIGHTS = [
+  {
+    title: "Deterministic Diagnostics & Optimization",
+    body: "Static AST/CST parsing and complexity checks across 8 languages with zero arbitrary code execution.",
+  },
+  {
+    title: "Transparent Execution Stepper",
+    body: "Inspect exact line jumps, recursion unwinding, DP table transitions, and optional stdin binding.",
+  },
+  {
+    title: "Line-Backed Proof Reports",
+    body: "Every verdict connects back to highlighted source spans, rubric invariants, and clear next steps.",
+  },
+];
+
+function StaticHighlightedPreview({ code, language }) {
+  const lines = String(code || "").split("\n");
+  const tokenLines = tokenizeCodeLines(code || "", language);
+
+  return (
+    <div className="proof-code-box" aria-hidden="true">
+      {lines.map((line, idx) => {
+        const lineTokens = tokenLines[idx] || [];
+        return (
+          <div key={idx} className="proof-code-line">
+            <span className="proof-code-lineno">{idx + 1}</span>
+            <span className="proof-code-content">
+              {lineTokens.length > 0
+                ? lineTokens.map((tok, tIdx) => (
+                    <span key={tIdx} className={`tok-${tok.type}`}>
+                      {tok.text}
+                    </span>
+                  ))
+                : line || " "}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
-export default function EntryAuthPage({
-  authTabRequest,
-  onRequestAuthTab,
-  onAuthenticated,
-  onGuestEntry,
-}) {
-  const [mode, setMode] = useState("signin");
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [role, setRole] = useState("student");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [successMessage, setSuccessMessage] = useState(null);
-
-  const buildGoogleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
-  const [googleClientId, setGoogleClientId] = useState(buildGoogleClientId);
-
-  const googleBtnRef = useRef(null);
-  const redirectTimerRef = useRef(null);
-
-  useEffect(() => {
-    return () => {
-      if (redirectTimerRef.current) {
-        window.clearTimeout(redirectTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!authTabRequest?.seq) {
-      return;
-    }
-    setMode(authTabRequest.mode);
-    setError(null);
-    setSuccessMessage(null);
-    const panel = document.getElementById("auth-panel");
-    if (panel) {
-      panel.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [authTabRequest]);
-
-  useEffect(() => {
-    if (buildGoogleClientId) {
-      return undefined;
-    }
-    let active = true;
-    getAuthConfig()
-      .then((cfg) => {
-        if (active && cfg?.google_enabled && cfg?.google_client_id) {
-          setGoogleClientId(String(cfg.google_client_id).trim());
-        }
-      })
-      .catch(() => {
-        // Omit Google Sign-In when runtime config is unavailable.
-      });
-    return () => {
-      active = false;
-    };
-  }, [buildGoogleClientId]);
-
-  useEffect(() => {
-    if (!googleClientId || !googleBtnRef.current) {
-      return undefined;
-    }
-
-    let cancelled = false;
-
-    const renderGoogleButton = () => {
-      if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) {
-        return;
-      }
-      window.google.accounts.id.initialize({
-        client_id: googleClientId,
-        callback: async (response) => {
-          if (!response?.credential) {
-            return;
-          }
-          setLoading(true);
-          setError(null);
-          setSuccessMessage(null);
-          try {
-            const auth = await googleSignIn({
-              credential: response.credential,
-              role,
-            });
-            setSuccessMessage("Signed in! Opening workspace...");
-            redirectTimerRef.current = window.setTimeout(() => {
-              onAuthenticated(auth);
-            }, 250);
-          } catch (err) {
-            setError(err.message);
-          } finally {
-            setLoading(false);
-          }
-        },
-      });
-      googleBtnRef.current.innerHTML = "";
-      window.google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: "filled_black",
-        size: "large",
-        width: 390,
-        text: "continue_with",
-      });
-    };
-
-    if (window.google?.accounts?.id) {
-      renderGoogleButton();
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const existingScript = document.querySelector(
-      'script[src="https://accounts.google.com/gsi/client"]'
-    );
-    if (existingScript) {
-      existingScript.addEventListener("load", renderGoogleButton);
-      return () => {
-        cancelled = true;
-        existingScript.removeEventListener("load", renderGoogleButton);
-      };
-    }
-
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = renderGoogleButton;
-    document.head.appendChild(script);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [googleClientId, role, onAuthenticated]);
-
-  const validateClientForm = () => {
-    const trimmedEmail = email.trim();
-    if (mode === "signup") {
-      const trimmedName = fullName.trim();
-      if (trimmedName.length < 2 || trimmedName.length > 80) {
-        return "Full name must be between 2 and 80 characters.";
-      }
-    }
-    if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      return "Please provide a valid email address.";
-    }
-    if (mode === "signup" && password.length < 8) {
-      return "Password must be at least 8 characters long.";
-    }
-    if (!password) {
-      return "Please enter your password.";
-    }
-    return null;
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError(null);
-    setSuccessMessage(null);
-
-    const validationError = validateClientForm();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const auth =
-        mode === "signup"
-          ? await signUp({
-              full_name: fullName.trim(),
-              email: email.trim(),
-              password,
-              role,
-            })
-          : await signIn({
-              email: email.trim(),
-              password,
-            });
-      setSuccessMessage(
-        mode === "signup"
-          ? "Account created! Opening workspace..."
-          : "Signed in! Opening workspace..."
-      );
-      redirectTimerRef.current = window.setTimeout(() => {
-        onAuthenticated(auth);
-      }, 250);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const strengthHint = getPasswordStrengthHint(password);
+export default function EntryAuthPage({ onOpenAuthModal, onGuestEntry }) {
+  const [activeStageId, setActiveStageId] = useState("analyze");
+  const activeStage =
+    PREVIEW_STAGES.find((stage) => stage.id === activeStageId) || PREVIEW_STAGES[0];
 
   return (
     <div className="landing-page">
-      {/* Section 1: Centered Hero — What Is ConceptTrace? */}
+      {/* Focused Hero Section */}
       <section id="what" className="landing-hero" aria-labelledby="hero-heading">
+        <span className="hero-eyebrow">
+          <span className="hero-eyebrow-dot" aria-hidden="true" />
+          CODE DIAGNOSTICS &amp; VISUAL EXECUTION
+        </span>
+
         <h2 id="hero-heading" className="landing-hero-title">
-          Don&apos;t Just Check If Code Runs. Prove You Understand Why.
+          Inspect Code. Trace Logic. Verify Mastery.
         </h2>
 
         <p className="landing-hero-subtitle">
-          Analyze code across 8 languages, optimize Big-O complexity, trace execution line by line, and verify deep logic with auditable proof.
+          Multi-language static diagnostics, complexity optimization, step-by-step execution, and line-backed reasoning verification.
         </p>
 
         <div className="landing-cta-row">
           <button
             type="button"
             className="btn btn-primary btn-hero"
-            onClick={() => onRequestAuthTab("signup")}
+            onClick={() => onOpenAuthModal("signin")}
           >
-            Start Coding Free →
+            Open Workspace
+          </button>
+          <a href="#preview" className="btn btn-hero" style={{ textDecoration: "none" }}>
+            Explore Workflow ↓
+          </a>
+        </div>
+      </section>
+
+      {/* 4-Card Visual Pillars Band */}
+      <section id="workflow" className="landing-section" aria-label="Core workflow pillars">
+        <div className="pillars-grid">
+          {VISUAL_PILLARS.map((pillar) => (
+            <article key={pillar.id} className="pillar-card">
+              <div className={`pillar-accent-strip ${pillar.accentCls}`} />
+              <div className="pillar-body">
+                <span className="pillar-kicker">{pillar.kicker}</span>
+                <h3 className="landing-card-title">{pillar.title}</h3>
+                <p className="landing-card-body" style={{ fontSize: "0.9rem" }}>
+                  {pillar.body}
+                </p>
+                <div className="pillar-preview-chip">
+                  <span>{pillar.chipLeft}</span>
+                  <strong style={{ color: "var(--accent-green)" }}>{pillar.chipRight}</strong>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Interactive Platform Preview Band */}
+      <section id="preview" className="landing-section" aria-labelledby="preview-heading">
+        <h3 id="preview-heading" className="landing-section-heading">
+          Platform Preview
+        </h3>
+        <div className="preview-band">
+          <div className="preview-tabs" role="tablist" aria-label="Workflow stage preview">
+            {PREVIEW_STAGES.map((stage) => (
+              <button
+                key={stage.id}
+                type="button"
+                role="tab"
+                className="preview-tab"
+                aria-selected={activeStage.id === stage.id}
+                onClick={() => setActiveStageId(stage.id)}
+              >
+                {stage.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="preview-split">
+            <div className="preview-pane">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                <strong style={{ fontSize: "1rem", color: "var(--text-heading)" }}>
+                  {activeStage.heading}
+                </strong>
+                <span className="badge badge-green">{activeStage.badge}</span>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: "1.2rem", color: "var(--text-secondary)", fontSize: "0.92rem", display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                {activeStage.bullets.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="preview-pane">
+              <StaticHighlightedPreview
+                code={activeStage.code}
+                language={activeStage.language}
+              />
+              <div className="preview-console-strip">{activeStage.consoleLine}</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Supported Languages & Compact Outcomes Strip */}
+      <section id="capabilities" className="landing-section" aria-labelledby="outcomes-heading">
+        <div id="languages" style={{ display: "flex", justifyContent: "center" }}>
+          <div className="landing-lang-line" aria-label="Supported languages">
+            {SUPPORTED_LANGUAGES.join(" · ")}
+          </div>
+        </div>
+
+        <h3 id="outcomes-heading" className="landing-section-heading">
+          Built for Deep Code Inspection
+        </h3>
+
+        <div className="outcomes-strip">
+          {OUTCOME_HIGHLIGHTS.map((item) => (
+            <article key={item.title} className="landing-card">
+              <h4 className="landing-card-title">{item.title}</h4>
+              <p className="landing-card-body">{item.body}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Bottom Rounded CTA Banner */}
+      <section className="cta-banner" aria-labelledby="cta-heading">
+        <h3 id="cta-heading" className="cta-banner-title">
+          Ready to inspect your code?
+        </h3>
+        <p style={{ margin: 0, maxWidth: "560px", color: "var(--text-secondary)" }}>
+          Sign in to track your workspace history or open a blank multi-language session right away.
+        </p>
+        <div className="landing-cta-row">
+          <button
+            type="button"
+            className="btn btn-primary btn-hero"
+            onClick={() => onOpenAuthModal("signup")}
+          >
+            Create Account
           </button>
           <button
             type="button"
@@ -311,233 +318,27 @@ export default function EntryAuthPage({
             Continue as Guest
           </button>
         </div>
-
-        <div id="languages" className="landing-lang-line" aria-label="Supported languages">
-          {SUPPORTED_LANGUAGES.join(" · ")}
-        </div>
       </section>
 
-      {/* Section 2: How Does It Work? (3-Step Pipeline) */}
-      <section id="how-it-works" className="landing-section" aria-labelledby="pipeline-heading">
-        <h3 id="pipeline-heading" className="landing-section-heading">
-          How Does It Work?
-        </h3>
-        <div className="grid-3">
-          {PIPELINE_STEPS.map((card) => (
-            <article key={card.id} id={card.id} className="landing-card">
-              <span className="landing-card-kicker">{card.kicker}</span>
-              <h4 className="landing-card-title">{card.title}</h4>
-              <p className="landing-card-body">{card.body}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* Section 3: What Do You Get? (Outcome Cards) */}
-      <section id="functions" className="landing-section" aria-labelledby="functions-heading">
-        <h3 id="functions-heading" className="landing-section-heading">
-          What Do You Get?
-        </h3>
-        <div className="grid-4">
-          {OUTCOME_CARDS.map((feat) => (
-            <article key={feat.num} className="landing-card">
-              <span className="landing-card-kicker">{feat.num}</span>
-              <h4 className="landing-card-title">{feat.title}</h4>
-              <p className="landing-card-body">{feat.body}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      {/* Section 4: Account Access Card */}
-      <section className="cover-auth-section" aria-labelledby="auth-heading">
-        <div id="auth-panel" className="cover-auth-card">
-          <h3 id="auth-heading" className="landing-card-title" style={{ marginBottom: "1rem", textAlign: "center" }}>
-            Access Your Workspace
-          </h3>
-
-          <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
-            <button
-              type="button"
-              role="tab"
-              className="auth-tab"
-              aria-selected={mode === "signin"}
-              onClick={() => {
-                setMode("signin");
-                setError(null);
-                setSuccessMessage(null);
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="auth-tab"
-              aria-selected={mode === "signup"}
-              onClick={() => {
-                setMode("signup");
-                setError(null);
-                setSuccessMessage(null);
-              }}
-            >
-              Create Account
-            </button>
-          </div>
-
-          {error && (
-            <div className="alert-box alert-error" role="alert" style={{ marginBottom: "0.9rem" }}>
-              {error}
-            </div>
-          )}
-
-          {successMessage && (
-            <div className="alert-box alert-success" role="status" style={{ marginBottom: "0.9rem" }}>
-              {successMessage}
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-            {mode === "signup" && (
-              <div>
-                <label htmlFor="auth-full-name" className="cover-form-label">
-                  Full Name
-                </label>
-                <input
-                  id="auth-full-name"
-                  type="text"
-                  className="input-field cover-input"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Alex Rivera"
-                  maxLength={80}
-                  required
-                />
-              </div>
-            )}
-
-            <div>
-              <label htmlFor="auth-email" className="cover-form-label">
-                Email
-              </label>
-              <input
-                id="auth-email"
-                type="email"
-                className="input-field cover-input"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                required
-              />
-            </div>
-
-            <div>
-              <label htmlFor="auth-password" className="cover-form-label">
-                Password
-              </label>
-              <div className="password-input-row">
-                <input
-                  id="auth-password"
-                  type={showPassword ? "text" : "password"}
-                  className="input-field cover-input"
-                  style={{ flex: 1 }}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  aria-describedby={mode === "signup" ? "password-strength-hint" : undefined}
-                  required
-                />
-                <button
-                  type="button"
-                  className="btn password-toggle-btn"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((prev) => !prev)}
-                >
-                  {showPassword ? "Hide" : "Show"}
-                </button>
-              </div>
-              {mode === "signup" && (
-                <div
-                  id="password-strength-hint"
-                  aria-live="polite"
-                  style={{
-                    marginTop: "0.35rem",
-                    fontSize: "0.84rem",
-                    fontWeight: 600,
-                    color: strengthHint.color,
-                  }}
-                >
-                  {strengthHint.text}
-                </div>
-              )}
-            </div>
-
-            {mode === "signup" && (
-              <div>
-                <span className="cover-form-label">Role (optional)</span>
-                <div className="role-toggle" role="group" aria-label="Select role">
-                  <button
-                    type="button"
-                    className={`btn ${role === "student" ? "btn-primary" : ""}`}
-                    onClick={() => setRole("student")}
-                  >
-                    Developer / Student
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ${role === "educator" ? "btn-primary" : ""}`}
-                    onClick={() => setRole("educator")}
-                  >
-                    Educator
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              style={{ width: "100%", padding: "0.7rem 1rem", fontSize: "0.96rem" }}
-              disabled={loading}
-            >
-              {loading
-                ? "Please wait..."
-                : mode === "signup"
-                  ? "Create Account"
-                  : "Sign In"}
-            </button>
-          </form>
-
-          <div className="divider-line">or</div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
-            {googleClientId ? (
-              <div ref={googleBtnRef} style={{ display: "flex", justifyContent: "center" }} />
-            ) : null}
-
-            <button
-              type="button"
-              className="btn"
-              style={{ width: "100%", padding: "0.66rem 1rem", fontSize: "0.95rem" }}
-              onClick={onGuestEntry}
-            >
-              Continue as Guest →
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Section 5: Platform Footer */}
-      <footer className="platform-footer">
+      {/* 4-Column Footer */}
+      <footer className="landing-footer" aria-label="Footer navigation">
         <div className="footer-grid">
           <div>
             <h4 className="footer-heading">Platform</h4>
             <ul className="footer-list">
-              <li><a href="#what" className="footer-link">What Is ConceptTrace</a></li>
-              <li><a href="#how-it-works" className="footer-link">How It Works</a></li>
-              <li><a href="#functions" className="footer-link">Outcomes</a></li>
-              <li><a href="#languages" className="footer-link">Languages</a></li>
+              <li><a href="#workflow" className="footer-link">Workflow</a></li>
+              <li><a href="#preview" className="footer-link">Preview</a></li>
+              <li><a href="#capabilities" className="footer-link">Capabilities</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h4 className="footer-heading">Capabilities</h4>
+            <ul className="footer-list">
+              <li>Static AST Diagnostics</li>
+              <li>Big-O Complexity Optimizer</li>
+              <li>Step Execution Simulator</li>
+              <li>Evidence Proof Timeline</li>
             </ul>
           </div>
 
@@ -547,48 +348,26 @@ export default function EntryAuthPage({
               <li>Python</li>
               <li>C / C++</li>
               <li>Java</li>
-              <li>JS / TS</li>
-              <li>Rust / Go</li>
+              <li>JS / TS · Rust · Go</li>
             </ul>
           </div>
 
           <div>
-            <h4 className="footer-heading">Workspace</h4>
+            <h4 className="footer-heading">Account</h4>
             <ul className="footer-list">
               <li>
-                <button type="button" className="footer-link" onClick={onGuestEntry}>
-                  Code Analyzer
-                </button>
-              </li>
-              <li>
-                <button type="button" className="footer-link" onClick={onGuestEntry}>
-                  Step Simulator
-                </button>
-              </li>
-              <li>
-                <button type="button" className="footer-link" onClick={onGuestEntry}>
-                  Logic Reports
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          <div>
-            <h4 className="footer-heading">Access</h4>
-            <ul className="footer-list">
-              <li>
-                <button type="button" className="footer-link" onClick={() => onRequestAuthTab("signin")}>
+                <button type="button" className="footer-link" onClick={() => onOpenAuthModal("signin")}>
                   Sign In
                 </button>
               </li>
               <li>
-                <button type="button" className="footer-link" onClick={() => onRequestAuthTab("signup")}>
+                <button type="button" className="footer-link" onClick={() => onOpenAuthModal("signup")}>
                   Create Account
                 </button>
               </li>
               <li>
                 <button type="button" className="footer-link" onClick={onGuestEntry}>
-                  Guest Mode
+                  Continue as Guest
                 </button>
               </li>
             </ul>
@@ -597,7 +376,7 @@ export default function EntryAuthPage({
 
         <div className="footer-bottom">
           <span>© 2026 ConceptTrace</span>
-          <span>Code Diagnostics · Visual Execution · Auditable Logic Proof</span>
+          <span>Code Diagnostics · Visual Execution · Logic Verification</span>
         </div>
       </footer>
     </div>

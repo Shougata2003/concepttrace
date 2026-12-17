@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import AuthModal from "./components/AuthModal.jsx";
 import BenchmarkModal from "./components/BenchmarkModal.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import ExecutionSimulator from "./components/ExecutionSimulator.jsx";
 import StatusBadge from "./components/StatusBadge.jsx";
-import { LANGUAGE_MAP } from "./data/languagePresets.js";
 import Assessment from "./pages/Assessment.jsx";
 import EntryAuthPage from "./pages/EntryAuthPage.jsx";
 import Home from "./pages/Home.jsx";
@@ -109,7 +109,8 @@ export default function App() {
   const [benchmarkData, setBenchmarkData] = useState(null);
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState(null);
-  const [authTabRequest, setAuthTabRequest] = useState({ mode: "signin", seq: 0 });
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState("signin");
 
   useEffect(() => {
     let active = true;
@@ -194,6 +195,7 @@ export default function App() {
     saveStoredSession(nextSession);
     setStudentRef(authResponse.user.email || authResponse.user.full_name);
     setActiveView("studio");
+    setAuthModalOpen(false);
     setError(null);
   }, []);
 
@@ -213,6 +215,7 @@ export default function App() {
     saveStoredSession(guestSession);
     setStudentRef("guest@concepttrace.app");
     setActiveView("studio");
+    setAuthModalOpen(false);
     setError(null);
   }, []);
 
@@ -444,103 +447,174 @@ export default function App() {
 
   const isEntered = Boolean(session?.user);
 
-  const handleNavigateToAuth = useCallback((targetMode) => {
-    setAuthTabRequest((prev) => ({ mode: targetMode, seq: prev.seq + 1 }));
-    const authEl = document.getElementById("auth-panel");
-    if (authEl) {
-      authEl.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+  const handleOpenAuthModal = useCallback((targetMode = "signin") => {
+    setAuthModalMode(targetMode);
+    setAuthModalOpen(true);
   }, []);
+
+  const themeToggleBtn = (
+    <button
+      type="button"
+      className="btn theme-toggle-btn"
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      aria-pressed={theme === "light"}
+      onClick={handleToggleTheme}
+    >
+      {theme === "dark" ? (
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+      ) : (
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      )}
+      <span>{theme === "dark" ? "Light" : "Dark"}</span>
+    </button>
+  );
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-group">
-          <div className="brand-mark" aria-hidden="true">
-            CT
+      {!isEntered ? (
+        <>
+          <div className="floating-nav-wrap">
+            <header className="floating-topbar">
+              <div className="brand-group">
+                <div className="brand-mark" aria-hidden="true">
+                  CT
+                </div>
+                <h1 className="brand-title">ConceptTrace</h1>
+              </div>
+
+              <nav className="landing-nav" aria-label="Page sections">
+                <a href="#workflow" className="landing-nav-link">
+                  Workflow
+                </a>
+                <a href="#preview" className="landing-nav-link">
+                  Preview
+                </a>
+                <a href="#capabilities" className="landing-nav-link">
+                  Capabilities
+                </a>
+                <a href="#languages" className="landing-nav-link">
+                  Languages
+                </a>
+              </nav>
+
+              <div className="topbar-actions">
+                <StatusBadge status={healthStatus} />
+                {themeToggleBtn}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => handleOpenAuthModal("signin")}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ borderRadius: "999px" }}
+                  onClick={() => handleOpenAuthModal("signup")}
+                >
+                  Get Started →
+                </button>
+              </div>
+            </header>
           </div>
-          <div>
-            <h1 className="brand-title">ConceptTrace</h1>
-            {isEntered && (
-              <p className="brand-subtitle">
-                Code Diagnostics · Visual Execution Simulator · Auditable Logic Proof
-              </p>
-            )}
-          </div>
-        </div>
 
-        {!isEntered && (
-          <nav className="landing-nav" aria-label="Page sections">
-            <a href="#what" className="landing-nav-link">
-              Overview
-            </a>
-            <a href="#how-it-works" className="landing-nav-link">
-              How It Works
-            </a>
-            <a href="#functions" className="landing-nav-link">
-              Outcomes
-            </a>
-            <a href="#languages" className="landing-nav-link">
-              Languages
-            </a>
-          </nav>
-        )}
+          <main className="main-container">
+            <EntryAuthPage
+              onOpenAuthModal={handleOpenAuthModal}
+              onGuestEntry={handleGuestEntry}
+            />
+          </main>
+        </>
+      ) : (
+        <>
+          <header className="ide-topbar">
+            <div className="brand-group">
+              <div className="brand-mark" aria-hidden="true">
+                CT
+              </div>
+              <h1 className="brand-title">ConceptTrace</h1>
+            </div>
 
-        <div className="topbar-actions">
-          <StatusBadge status={healthStatus} />
-
-          <button
-            type="button"
-            className="btn theme-toggle-btn"
-            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            aria-pressed={theme === "light"}
-            onClick={handleToggleTheme}
-          >
-            {theme === "dark" ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            )}
-            <span>{theme === "dark" ? "Light" : "Dark"}</span>
-          </button>
-
-          {!isEntered ? (
-            <>
+            <nav className="ide-stage-strip" aria-label="Workspace Stages">
               <button
                 type="button"
-                className="btn"
-                onClick={() => handleNavigateToAuth("signin")}
+                className="ide-stage-tab"
+                aria-current={activeView === "studio" ? "page" : undefined}
+                onClick={() => setActiveView("studio")}
               >
-                Sign In
+                1. Code
               </button>
+
               <button
                 type="button"
-                className="btn btn-primary btn-pill"
-                onClick={() => handleNavigateToAuth("signup")}
+                className="ide-stage-tab"
+                aria-current={activeView === "simulator" ? "page" : undefined}
+                onClick={() => {
+                  setActiveView("simulator");
+                  if (!simulation && sourceCode.trim()) {
+                    handleRunSimulation(false);
+                  }
+                }}
               >
-                Create Free Account →
+                2. Simulate
+                {simulation?.total_steps ? ` (${simulation.total_steps})` : ""}
               </button>
-            </>
-          ) : (
-            <>
-              <button type="button" className="btn btn-primary" onClick={handleOpenBenchmark}>
+
+              <button
+                type="button"
+                className="ide-stage-tab"
+                aria-current={activeView === "probe" ? "page" : undefined}
+                disabled={!assessmentId}
+                onClick={() => {
+                  if (activeQuestion || assessmentCompleted) {
+                    setActiveView("probe");
+                  } else {
+                    handleStartProbe();
+                  }
+                }}
+              >
+                3. Probe
+              </button>
+
+              <button
+                type="button"
+                className="ide-stage-tab"
+                aria-current={activeView === "report" ? "page" : undefined}
+                disabled={!assessmentId}
+                onClick={() => loadReport(assessmentId)}
+              >
+                4. Report
+              </button>
+
+              <button
+                type="button"
+                className="ide-stage-tab"
+                aria-current={benchmarkOpen ? "page" : undefined}
+                onClick={handleOpenBenchmark}
+              >
                 Benchmark
               </button>
+            </nav>
+
+            <div className="topbar-actions">
+              <StatusBadge status={healthStatus} />
+              {themeToggleBtn}
               <div
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: "0.45rem",
-                  padding: "0.28rem 0.65rem",
+                  gap: "0.4rem",
+                  padding: "0.24rem 0.6rem",
                   borderRadius: "8px",
-                  border: "1px solid var(--border-strong)",
+                  border: "1px solid var(--border-subtle)",
                   background: "var(--bg-canvas)",
-                  fontSize: "0.84rem",
+                  fontSize: "0.82rem",
                 }}
               >
                 <strong>{session.user.full_name}</strong>
@@ -556,95 +630,10 @@ export default function App() {
               <button type="button" className="btn" onClick={handleSignOut}>
                 Sign Out
               </button>
-            </>
-          )}
-        </div>
-      </header>
+            </div>
+          </header>
 
-      {!isEntered ? (
-        <main className="main-container">
-          <EntryAuthPage
-            authTabRequest={authTabRequest}
-            onRequestAuthTab={handleNavigateToAuth}
-            onAuthenticated={handleAuthenticated}
-            onGuestEntry={handleGuestEntry}
-          />
-        </main>
-      ) : (
-        <div className="workspace-layout">
-          <aside className="workspace-sidebar" aria-label="Workspace Navigation">
-            <div className="sidebar-kicker">CONCEPTTRACE • WORKSPACE</div>
-            <nav className="sidebar-nav">
-              <button
-                type="button"
-                className="sidebar-nav-item"
-                aria-current={activeView === "studio" ? "page" : undefined}
-                onClick={() => setActiveView("studio")}
-              >
-                <span>Code Analyzer</span>
-                <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                  {LANGUAGE_MAP[language]?.label}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="sidebar-nav-item"
-                aria-current={activeView === "simulator" ? "page" : undefined}
-                onClick={() => {
-                  setActiveView("simulator");
-                  if (!simulation && sourceCode.trim()) {
-                    handleRunSimulation(false);
-                  }
-                }}
-              >
-                <span>Step Simulator</span>
-                {simulation?.total_steps ? (
-                  <span style={{ fontSize: "0.72rem", color: "var(--accent-blue)" }}>
-                    {simulation.total_steps} steps
-                  </span>
-                ) : null}
-              </button>
-
-              <button
-                type="button"
-                className="sidebar-nav-item"
-                aria-current={activeView === "probe" ? "page" : undefined}
-                disabled={!assessmentId}
-                onClick={() => {
-                  if (activeQuestion || assessmentCompleted) {
-                    setActiveView("probe");
-                  } else {
-                    handleStartProbe();
-                  }
-                }}
-              >
-                <span>Logic Probe</span>
-              </button>
-
-              <button
-                type="button"
-                className="sidebar-nav-item"
-                aria-current={activeView === "report" ? "page" : undefined}
-                disabled={!assessmentId}
-                onClick={() => loadReport(assessmentId)}
-              >
-                <span>Evidence Report</span>
-              </button>
-
-              <button
-                type="button"
-                className="sidebar-nav-item"
-                aria-current={benchmarkOpen ? "page" : undefined}
-                onClick={handleOpenBenchmark}
-              >
-                <span>Benchmark</span>
-                <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>A vs B</span>
-              </button>
-            </nav>
-          </aside>
-
-          <main className="main-container">
+          <main className="ide-workspace-main">
             {activeView === "studio" && (
               <Home
                 language={language}
@@ -668,20 +657,14 @@ export default function App() {
                 simLoading={simLoading}
                 simError={simError}
                 onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
+                isGuest={Boolean(session?.isGuest)}
+                onOpenAuthModal={() => handleOpenAuthModal("signin")}
               />
             )}
 
             {activeView === "simulator" && (
               <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: "0.75rem",
-                  }}
-                >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
                   <button
                     type="button"
                     className="btn"
@@ -758,8 +741,17 @@ export default function App() {
               />
             )}
           </main>
-        </div>
+        </>
       )}
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authModalMode}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+        onGuestEntry={handleGuestEntry}
+        showGuestOption={!isEntered}
+      />
 
       <BenchmarkModal
         isOpen={benchmarkOpen}

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LANGUAGE_MAP, LANGUAGE_PRESETS } from "../data/languagePresets.js";
 import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 
@@ -11,6 +11,11 @@ export default function CodeEditor({
   onChange,
   evidence = [],
   issues = [],
+  ideEmbedded = false,
+  minEditorHeight = 310,
+  focusLineRequest = null,
+  onClipboardNotice = null,
+  ideToolbarRight = null,
 }) {
   const activeLang = LANGUAGE_MAP[language] || LANGUAGE_MAP.python;
   const textareaRef = useRef(null);
@@ -50,7 +55,7 @@ export default function CodeEditor({
     return map;
   }, [issues]);
 
-  const editorHeightPx = Math.max(310, Math.round(lines.length * 15 * 1.75 + 26));
+  const editorHeightPx = Math.max(minEditorHeight, Math.round(lines.length * 15 * 1.75 + 26));
 
   const syncScroll = (target) => {
     if (highlightRef.current) {
@@ -58,6 +63,21 @@ export default function CodeEditor({
       highlightRef.current.scrollLeft = target.scrollLeft;
     }
   };
+
+  useEffect(() => {
+    if (!focusLineRequest?.line || !textareaRef.current) {
+      return;
+    }
+    const targetLine = Math.max(1, Math.min(focusLineRequest.line, lines.length));
+    const prefix = lines.slice(0, targetLine - 1).join("\n");
+    const pos = prefix ? prefix.length + 1 : 0;
+    const el = textareaRef.current;
+    el.focus();
+    el.setSelectionRange(pos, pos);
+    const approxTop = Math.max(0, (targetLine - 3) * 26);
+    el.scrollTop = approxTop;
+    syncScroll(el);
+  }, [focusLineRequest, lines]);
 
   const restoreSelection = (start, end) => {
     window.requestAnimationFrame(() => {
@@ -179,14 +199,19 @@ export default function CodeEditor({
     }
   };
 
+  const notifyMsg = (msg) => {
+    setClipboardMsg(msg);
+    onClipboardNotice?.(msg);
+  };
+
   const handlePaste = async () => {
-    setClipboardMsg(null);
+    notifyMsg(null);
     try {
       if (navigator.clipboard?.readText) {
         const text = await navigator.clipboard.readText();
         if (text) {
           onChange(text);
-          setClipboardMsg("Pasted from clipboard.");
+          notifyMsg("Pasted from clipboard.");
           return;
         }
       }
@@ -194,21 +219,204 @@ export default function CodeEditor({
       // Clipboard read denied; focus textarea so Ctrl+V works immediately.
     }
     textareaRef.current?.focus();
-    setClipboardMsg("Focus placed in editor — press Ctrl+V (Cmd+V) to paste.");
+    notifyMsg("Focus placed in editor — press Ctrl+V (Cmd+V) to paste.");
   };
 
   const handleCopy = async () => {
-    setClipboardMsg(null);
+    notifyMsg(null);
     if (!sourceCode) {
       return;
     }
     try {
       await navigator.clipboard?.writeText(sourceCode);
-      setClipboardMsg("Copied code to clipboard.");
+      notifyMsg("Copied code to clipboard.");
     } catch {
-      setClipboardMsg("Unable to copy automatically — select text in editor to copy.");
+      notifyMsg("Unable to copy automatically — select text in editor to copy.");
     }
   };
+
+  const editorGrid = (
+    <div
+      className="code-editor-shell"
+      style={
+        ideEmbedded
+          ? { border: "none", borderRadius: 0 }
+          : undefined
+      }
+    >
+      <div className="code-editor-grid">
+        <div className="line-gutter" aria-hidden="true">
+          {lines.map((_, idx) => {
+            const lineNo = idx + 1;
+            const lineIssues = issueMap.get(lineNo);
+            const isHighlighted = highlightedLines.has(lineNo);
+            const titleText = lineIssues
+              ? lineIssues.map((it) => `${it.category}: ${it.message}`).join(" | ")
+              : isHighlighted
+                ? "AST/CST evidence detected on this line"
+                : undefined;
+
+            return (
+              <span
+                key={lineNo}
+                className={`line-num ${
+                  lineIssues
+                    ? "line-num-error"
+                    : isHighlighted
+                      ? "line-num-highlighted"
+                      : ""
+                }`}
+                title={titleText}
+              >
+                {lineNo}
+              </span>
+            );
+          })}
+        </div>
+
+        <div className="code-overlay-wrap" style={{ minHeight: `${editorHeightPx}px` }}>
+          <label
+            htmlFor="python-source-editor"
+            className="sr-only"
+            style={{
+              position: "absolute",
+              width: 1,
+              height: 1,
+              overflow: "hidden",
+              clip: "rect(0 0 0 0)",
+            }}
+          >
+            {activeLang.label} source code
+          </label>
+
+          <pre ref={highlightRef} className="code-highlight-layer" aria-hidden="true">
+            <code>
+              {sourceCode
+                ? tokenLines.map((lineTokens, idx) => {
+                    const lineNo = idx + 1;
+                    const lineIssues = issueMap.get(lineNo);
+                    const errorTitle = lineIssues
+                      ? lineIssues.map((it) => `${it.category}: ${it.message}`).join(" | ")
+                      : undefined;
+                    return (
+                      <span
+                        key={lineNo}
+                        className={`code-highlight-line ${lineIssues ? "code-line-error" : ""}`}
+                        title={errorTitle}
+                      >
+                        {lineTokens.length > 0
+                          ? lineTokens.map((tok, tIdx) => (
+                              <span key={tIdx} className={`tok-${tok.type}`}>
+                                {tok.text}
+                              </span>
+                            ))
+                          : " "}
+                      </span>
+                    );
+                  })
+                : null}
+            </code>
+          </pre>
+
+          <textarea
+            ref={textareaRef}
+            id="python-source-editor"
+            className="code-textarea"
+            style={{ height: `${editorHeightPx}px` }}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            autoCorrect="off"
+            value={sourceCode}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onScroll={(e) => syncScroll(e.currentTarget)}
+            onBlur={() => {
+              escapeExitRef.current = false;
+            }}
+            placeholder="Write or paste your code here (Python, C, C++, Java, JavaScript, Rust, Go, or TypeScript)..."
+          />
+        </div>
+      </div>
+
+      {!ideEmbedded && (
+        <div className="code-editor-footer">
+          <span>Tab: indent (4 spaces) · Shift+Tab: outdent · Esc then Tab: exit editor</span>
+          {issues.length > 0 && (
+            <span style={{ color: "var(--accent-red)", fontWeight: 600 }}>
+              {issues.length} diagnostic issue(s) underlined in red
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  if (ideEmbedded) {
+    return (
+      <>
+        <div className="ide-pane-bar">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+            <label htmlFor="ide-language-select" className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>
+              Programming language
+            </label>
+            <select
+              id="ide-language-select"
+              className="ide-lang-select"
+              value={language}
+              onChange={(e) => onLanguageChange?.(e.target.value)}
+              aria-label="Target programming language"
+            >
+              {LANGUAGE_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+
+            <span className="badge badge-neutral">
+              {lines.length} line{lines.length === 1 ? "" : "s"}
+            </span>
+            {clipboardMsg && (
+              <span role="status" style={{ fontSize: "0.78rem", color: "var(--accent-green)" }}>
+                {clipboardMsg}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+            <button type="button" className="btn" onClick={handlePaste} style={{ padding: "0.35rem 0.65rem", fontSize: "0.8rem" }}>
+              Paste
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={!sourceCode}
+              onClick={handleCopy}
+              style={{ padding: "0.35rem 0.65rem", fontSize: "0.8rem" }}
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={!sourceCode}
+              onClick={() => {
+                onChange("");
+                notifyMsg(null);
+                textareaRef.current?.focus();
+              }}
+              style={{ padding: "0.35rem 0.65rem", fontSize: "0.8rem" }}
+            >
+              Clear
+            </button>
+            {ideToolbarRight}
+          </div>
+        </div>
+        {editorGrid}
+      </>
+    );
+  }
 
   return (
     <section className="panel" aria-labelledby="code-editor-heading">
@@ -221,12 +429,7 @@ export default function CodeEditor({
         </span>
       </div>
 
-      {/* Language Selector Bar */}
-      <div
-        className="language-bar"
-        role="tablist"
-        aria-label="Target programming language"
-      >
+      <div className="language-bar" role="tablist" aria-label="Target programming language">
         {LANGUAGE_PRESETS.map((preset) => (
           <button
             key={preset.id}
@@ -241,17 +444,11 @@ export default function CodeEditor({
         ))}
       </div>
 
-      {/* Crisp Clipboard & Clear Toolbar */}
       <div className="preset-toolbar" role="group" aria-label="Editor clipboard controls">
         <button type="button" className="btn" onClick={handlePaste}>
           Paste Code
         </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={!sourceCode}
-          onClick={handleCopy}
-        >
+        <button type="button" className="btn" disabled={!sourceCode} onClick={handleCopy}>
           Copy Code
         </button>
         <button
@@ -260,131 +457,20 @@ export default function CodeEditor({
           disabled={!sourceCode}
           onClick={() => {
             onChange("");
-            setClipboardMsg(null);
+            notifyMsg(null);
             textareaRef.current?.focus();
           }}
         >
           Clear
         </button>
         {clipboardMsg && (
-          <span
-            role="status"
-            style={{ fontSize: "0.8rem", color: "var(--accent-blue)", alignSelf: "center" }}
-          >
+          <span role="status" style={{ fontSize: "0.8rem", color: "var(--accent-blue)", alignSelf: "center" }}>
             {clipboardMsg}
           </span>
         )}
       </div>
 
-      <div className="code-editor-shell">
-        <div className="code-editor-grid">
-          <div className="line-gutter" aria-hidden="true">
-            {lines.map((_, idx) => {
-              const lineNo = idx + 1;
-              const lineIssues = issueMap.get(lineNo);
-              const isHighlighted = highlightedLines.has(lineNo);
-              const titleText = lineIssues
-                ? lineIssues.map((it) => `${it.category}: ${it.message}`).join(" | ")
-                : isHighlighted
-                  ? "AST/CST evidence detected on this line"
-                  : undefined;
-
-              return (
-                <span
-                  key={lineNo}
-                  className={`line-num ${
-                    lineIssues
-                      ? "line-num-error"
-                      : isHighlighted
-                        ? "line-num-highlighted"
-                        : ""
-                  }`}
-                  title={titleText}
-                >
-                  {lineNo}
-                </span>
-              );
-            })}
-          </div>
-
-          <div className="code-overlay-wrap" style={{ minHeight: `${editorHeightPx}px` }}>
-            <label
-              htmlFor="python-source-editor"
-              className="sr-only"
-              style={{
-                position: "absolute",
-                width: 1,
-                height: 1,
-                overflow: "hidden",
-                clip: "rect(0 0 0 0)",
-              }}
-            >
-              {activeLang.label} source code
-            </label>
-
-            <pre
-              ref={highlightRef}
-              className="code-highlight-layer"
-              aria-hidden="true"
-            >
-              <code>
-                {sourceCode
-                  ? tokenLines.map((lineTokens, idx) => {
-                      const lineNo = idx + 1;
-                      const lineIssues = issueMap.get(lineNo);
-                      const errorTitle = lineIssues
-                        ? lineIssues.map((it) => `${it.category}: ${it.message}`).join(" | ")
-                        : undefined;
-                      return (
-                        <span
-                          key={lineNo}
-                          className={`code-highlight-line ${lineIssues ? "code-line-error" : ""}`}
-                          title={errorTitle}
-                        >
-                          {lineTokens.length > 0
-                            ? lineTokens.map((tok, tIdx) => (
-                                <span key={tIdx} className={`tok-${tok.type}`}>
-                                  {tok.text}
-                                </span>
-                              ))
-                            : " "}
-                        </span>
-                      );
-                    })
-                  : null}
-              </code>
-            </pre>
-
-            <textarea
-              ref={textareaRef}
-              id="python-source-editor"
-              className="code-textarea"
-              style={{ height: `${editorHeightPx}px` }}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoComplete="off"
-              autoCorrect="off"
-              value={sourceCode}
-              onChange={(e) => onChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onScroll={(e) => syncScroll(e.currentTarget)}
-              onBlur={() => {
-                escapeExitRef.current = false;
-              }}
-              placeholder="Write or paste your code here (Python, C, C++, Java, JavaScript, Rust, Go, or TypeScript)..."
-            />
-          </div>
-        </div>
-
-        <div className="code-editor-footer">
-          <span>Tab: indent (4 spaces) · Shift+Tab: outdent · Esc then Tab: exit editor</span>
-          {issues.length > 0 && (
-            <span style={{ color: "var(--accent-red)", fontWeight: 600 }}>
-              {issues.length} diagnostic issue(s) underlined in red
-            </span>
-          )}
-        </div>
-      </div>
+      {editorGrid}
     </section>
   );
 }
