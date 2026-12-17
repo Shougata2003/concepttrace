@@ -44,7 +44,7 @@ export default function BenchmarkModal({
               Method A (Fixed Baseline) vs. Method B (ConceptTrace Adaptive)
             </h2>
             <p style={{ margin: "0.25rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-              Controlled paired comparison on <code>sample_data/linked_list_example.py</code>
+              Reference prototype comparison (<code>sample_data/linked_list_example.py</code>) — independent of your active editor file
             </p>
           </div>
           <button type="button" className="btn" onClick={onClose}>

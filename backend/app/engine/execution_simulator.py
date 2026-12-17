@@ -93,6 +93,37 @@ class _MissingValue:
             return f"<needs input for {joined}>"
         return f"<uninitialized: {joined}>"
 
+    def __str__(self) -> str:
+        return self.placeholder_text()
+
+    def __repr__(self) -> str:
+        return self.placeholder_text()
+
+
+class _CstObjectRef:
+    """Simulated OOP object instance across Java, C++, JS, and TypeScript."""
+
+    def __init__(
+        self,
+        declared_class: str,
+        runtime_class: str,
+        fields: dict[str, Any] | None = None,
+    ) -> None:
+        self.declared_class = declared_class
+        self.runtime_class = runtime_class
+        self.fields: dict[str, Any] = dict(fields or {})
+
+    def descriptor(self) -> str:
+        if self.declared_class and self.declared_class != self.runtime_class and self.declared_class not in {"var", "let", "const", "auto"}:
+            return f"{self.runtime_class} instance (ref: {self.declared_class})"
+        return f"{self.runtime_class} instance"
+
+    def __str__(self) -> str:
+        return self.descriptor()
+
+    def __repr__(self) -> str:
+        return self.descriptor()
+
 
 class _SimInstance:
     """Lightweight simulated Python object instance (e.g. Node)."""
@@ -124,9 +155,38 @@ class _SimFunction:
         self.closure_env = closure_env
 
 
+def _format_display_value(val: Any, *, for_var: bool = False) -> str:
+    """Format any simulated value cleanly without leaking internal Python object reprs."""
+    if isinstance(val, _MissingValue):
+        return val.reason if for_var else val.placeholder_text()
+    if isinstance(val, _CstObjectRef):
+        return val.descriptor()
+    if isinstance(val, _SimInstance):
+        return val.format_short()
+    if isinstance(val, _SimClass):
+        return f"<class {val.name}>"
+    if isinstance(val, _SimFunction):
+        return f"<fn {val.node.name}>"
+    if isinstance(val, bool):
+        return ("true" if val else "false") if for_var else str(val)
+    if isinstance(val, (int, float)):
+        return str(val)
+    if val is None:
+        return "None"
+    if isinstance(val, list):
+        return "[" + ", ".join(_format_display_value(v, for_var=for_var) for v in val[:8]) + ("]" if len(val) <= 8 else ", ...]")
+    if isinstance(val, tuple):
+        return "(" + ", ".join(_format_display_value(v, for_var=for_var) for v in val[:8]) + ")"
+    if isinstance(val, str):
+        return repr(val) if for_var else val
+    return str(val)
+
+
 def _format_value(val: Any) -> str:
     if isinstance(val, _MissingValue):
         return val.reason
+    if isinstance(val, _CstObjectRef):
+        return val.descriptor()
     if isinstance(val, _SimInstance):
         return val.format_short()
     if isinstance(val, _SimClass):
@@ -138,6 +198,71 @@ def _format_value(val: Any) -> str:
     if isinstance(val, tuple):
         return "(" + ", ".join(_format_value(v) for v in val[:8]) + ")"
     return repr(val)
+
+
+def _derive_timeline_fields(
+    *,
+    process_type: str,
+    flow_phase: str,
+    flow_badge: str,
+    changed_variables: list[str] | None = None,
+    jump_summary: str = "",
+    whats_happening: str = "",
+    condition_expression: str | None = None,
+    timeline_tag: str | None = None,
+    timeline_detail: str | None = None,
+) -> tuple[str, str]:
+    """Return short 1-2 word `timeline_tag` and concise `timeline_detail` for timeline tiles."""
+    tag = timeline_tag
+    if not tag:
+        badge = (flow_badge or "").upper()
+        if badge == "NEW OBJ":
+            tag = "New Obj"
+        elif badge == "OVERRIDE":
+            tag = "Override"
+        elif badge == "END" or flow_phase == "TERMINATE":
+            tag = "End"
+        elif badge == "ERR" or process_type == "STEP_ERROR":
+            tag = "Error"
+        elif process_type == "DECLARE":
+            tag = "Declare"
+        elif process_type == "INPUT_READ":
+            tag = "Input"
+        elif process_type == "CONSOLE_OUTPUT":
+            tag = "Print"
+        elif process_type == "CONDITION_TRUE":
+            tag = "Cond T"
+        elif process_type == "CONDITION_FALSE":
+            tag = "Cond F"
+        elif flow_phase == "LOOP_BACK":
+            tag = "Loop Back"
+        elif process_type == "POINTER_ADVANCE":
+            tag = "Advance"
+        elif process_type == "RETURN" or flow_phase == "RETURN":
+            tag = "Return"
+        elif process_type == "FUNCTION_CALL" or flow_phase in {"FUNCTION_CALL", "RECURSIVE_CALL"}:
+            tag = "Call"
+        elif process_type == "FUNCTION_DEF" or flow_phase == "INITIALIZE":
+            tag = "Init"
+        else:
+            tag = "Assign"
+
+    detail = (timeline_detail or "").strip()
+    if not detail:
+        if tag == "Print":
+            detail = "prints output"
+        elif tag in {"Cond T", "Cond F"} and condition_expression:
+            detail = condition_expression
+        elif tag == "End":
+            detail = "program exits"
+        elif changed_variables:
+            detail = whats_happening or f"updated {', '.join(changed_variables[:2])}"
+        else:
+            detail = whats_happening or jump_summary or tag
+    detail = detail.replace("`", "")
+    if len(detail) > 36:
+        detail = detail[:33].rstrip() + "..."
+    return tag, detail
 
 
 def _unescape_literal(raw: str) -> str:
@@ -207,7 +332,7 @@ _EXPR_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
         | `(?:\\.|[^`\\])*`
         | === | !== | == | != | <= | >= | && | \|\| | //
         | \d+\.\d+ | \d+
-        | [A-Za-z_]\w*
+        | [A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*
         | [+\-*/%()<>!]
     )
     """,
@@ -423,6 +548,19 @@ class _SafeExprEvaluator:
             return False
         if tok in {"null", "NULL", "nullptr", "nil", "None"}:
             return None
+        if "." in tok:
+            parts = tok.split(".")
+            cur_obj: Any = self.env.get(parts[0])
+            for attr in parts[1:]:
+                if isinstance(cur_obj, _CstObjectRef):
+                    cur_obj = cur_obj.fields.get(attr, _MissingValue((tok,), reason="uninitialized"))
+                elif isinstance(cur_obj, _SimInstance):
+                    cur_obj = cur_obj.attrs.get(attr, _MissingValue((tok,), reason="uninitialized"))
+                elif isinstance(cur_obj, dict):
+                    cur_obj = cur_obj.get(attr, _MissingValue((tok,), reason="uninitialized"))
+                else:
+                    return _MissingValue((tok,), reason="uninitialized")
+            return cur_obj
         if tok in self.awaiting_vars:
             return _MissingValue((tok,), reason="awaiting_input")
         if tok in self.uninit_vars:
@@ -689,30 +827,49 @@ def _extract_python_structure_report(tree: ast.Module, lines: list[str]) -> dict
 
     has_linked_list = False
     has_recursion = False
+    has_oop = False
     has_binary_search = False
     has_sort = False
+    class_count = 0
 
     def _snippet(lineno: int) -> str:
         return lines[lineno - 1].strip() if 1 <= lineno <= len(lines) else ""
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef):
+    def _visit_struct(node: ast.AST, enclosing_class: str | None = None) -> None:
+        nonlocal has_linked_list, has_recursion, has_oop, has_binary_search, has_sort, class_count
+        next_class = enclosing_class
+        if isinstance(node, ast.ClassDef):
+            class_count += 1
+            if node.bases:
+                has_oop = True
+            next_class = node.name
+        elif isinstance(node, ast.FunctionDef):
             params = [arg.arg for arg in node.args.args]
+            qualified = f"{enclosing_class}.{node.name}" if enclosing_class else node.name
             functions.append(
                 {
-                    "name": node.name,
+                    "name": qualified,
                     "parameters": params,
                     "start_line": node.lineno,
                     "end_line": node.end_lineno or node.lineno,
                 }
             )
-            for sub in ast.walk(node):
-                if (
-                    isinstance(sub, ast.Call)
-                    and isinstance(sub.func, ast.Name)
-                    and sub.func.id == node.name
-                ):
-                    has_recursion = True
+            sub_stack: list[ast.AST] = list(node.body)
+            while sub_stack:
+                sub = sub_stack.pop()
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                if isinstance(sub, ast.Call):
+                    if isinstance(sub.func, ast.Name) and sub.func.id == node.name:
+                        has_recursion = True
+                    elif (
+                        isinstance(sub.func, ast.Attribute)
+                        and sub.func.attr == node.name
+                        and isinstance(sub.func.value, ast.Name)
+                        and sub.func.value.id in {"self", "cls"}
+                    ):
+                        has_recursion = True
+                sub_stack.extend(ast.iter_child_nodes(sub))
             if "search" in node.name.lower():
                 has_binary_search = True
             if "sort" in node.name.lower():
@@ -780,14 +937,25 @@ def _extract_python_structure_report(tree: ast.Module, lines: list[str]) -> dict
                 }
             )
 
+        for child in ast.iter_child_nodes(node):
+            _visit_struct(child, next_class)
+
+    _visit_struct(tree)
+    if class_count >= 2:
+        has_oop = True
+
     if has_linked_list:
         topic = "Linked List Traversal"
     elif has_recursion:
         topic = "Recursion"
+    elif has_oop:
+        topic = "OOP & Polymorphism"
     elif has_binary_search or has_sort or len(loops) >= 2:
         topic = "Searching / Sorting"
     elif loops or conditions:
         topic = "Iterative Control Flow"
+    elif (inputs or outputs) and not functions:
+        topic = "Input / Output"
     else:
         topic = "Functions & Expressions"
 
@@ -800,9 +968,9 @@ def _extract_python_structure_report(tree: ast.Module, lines: list[str]) -> dict
 
     return {
         "topic_classification": topic,
-        "initializations": initializations[:16],
-        "inputs": inputs[:12],
-        "outputs": outputs[:12],
+        "initializations": initializations,
+        "inputs": inputs,
+        "outputs": outputs,
         "functions": functions,
         "loops": loops,
         "conditions": conditions,
@@ -879,8 +1047,23 @@ def _build_multilang_structure_report(
         if re.search(r"\b(?:printf|puts|(?:std::)?cout\s*<<|System\.out\.print(?:ln)?|console\.log|println!|print!|fmt\.Print(?:ln|f)?)\b", stripped):
             outputs.append({"line": idx, "kind": "output", "snippet": stripped})
 
-        # Declarations (e.g. `int a, b;` or `int x = 5;`)
+        # Declarations / field & object initializations (`int a, b;`, `Employee emp = new PermanentEmployee();`)
         if idx not in fn_header_lines and not stripped.startswith(("if", "else", "while", "for", "return", "switch", "case")):
+            oop_decl_m = re.match(
+                r"^\s*(?:(?:public|private|protected|final|static)\s+)*([A-Za-z_]\w*(?:\s*\*)*)\s+([A-Za-z_]\w*)\s*=\s*new\s+([A-Za-z_]\w*)\s*\((.*)\)\s*;?\s*$",
+                stripped,
+            )
+            if oop_decl_m:
+                initializations.append(
+                    {
+                        "line": idx,
+                        "variables": [oop_decl_m.group(2)],
+                        "status": f"new {oop_decl_m.group(3)}()",
+                        "snippet": stripped,
+                    }
+                )
+                continue
+
             decl_m = _DECL_STMT_RE.match(stripped)
             if decl_m and "(" not in stripped.split("=", 1)[0]:
                 decl_items = _parse_c_style_decl_items(decl_m.group(1))
@@ -913,29 +1096,64 @@ def _build_multilang_structure_report(
             expr = (cm.group(1) or cm.group(2) or "").strip()
             conditions.append({"expression": expr, "start_line": idx, "end_line": idx})
 
+    def _is_true_self_recursion(fn_item: dict[str, Any]) -> bool:
+        fn_name = str(fn_item["name"])
+        s_ln = int(fn_item["start_line"])
+        e_ln = int(fn_item["end_line"])
+        if e_ln <= s_ln:
+            return False
+        full_fn_text = "\n".join(lines[s_ln - 1 : e_ln])
+        if "{" in full_fn_text:
+            body_text = full_fn_text.split("{", 1)[1]
+        elif "=>" in full_fn_text:
+            body_text = full_fn_text.split("=>", 1)[1]
+        else:
+            body_text = "\n".join(lines[s_ln:e_ln])
+        # Strip line/block comments and strings so prose never triggers recursion.
+        body_clean = re.sub(r"//.*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", " ", body_text)
+        # Match bare `fn(` or `this.fn(` / `self.fn(`, explicitly excluding `super.fn(`.
+        return bool(
+            re.search(
+                rf"(?<![.\w])(?:(?:this|self)\.)?{re.escape(fn_name)}\s*\(",
+                body_clean,
+            )
+        )
+
     lowered = source_code.lower()
+    has_recursion = any(_is_true_self_recursion(f) for f in funcs)
+    class_decls = re.findall(
+        r"^\s*(?:public\s+|private\s+|abstract\s+)?(?:class|interface|struct)\s+([A-Za-z_]\w*)",
+        source_code,
+        flags=re.MULTILINE,
+    )
+    has_oop = bool(
+        re.search(r"\b(?:extends|implements)\b|@Override\b|\boverride\b|\bclass\s+\w+\s*:\s*(?:public|private|protected)\b", source_code)
+        or (len(class_decls) >= 2 and any(f.get("class_name") for f in funcs))
+    )
+
     if traversals:
         topic = "Linked List Traversal"
-    elif funcs and any(
-        re.search(rf"\b{re.escape(f['name'])}\s*\(", "\n".join(lines[f["start_line"] : f["end_line"]]))
-        for f in funcs
-    ):
+    elif has_recursion:
         topic = "Recursion"
+    elif has_oop:
+        topic = "OOP & Polymorphism"
     elif "binary" in lowered or ("low" in lowered and "high" in lowered and "mid" in lowered) or "sort" in lowered or len(loops) >= 2:
         topic = "Searching / Sorting"
     elif loops or conditions:
         topic = "Iterative Control Flow"
+    elif inputs or ((outputs) and not funcs):
+        topic = "Input / Output"
     else:
         topic = "Functions & Expressions"
 
     return {
         "topic_classification": topic,
-        "initializations": initializations[:16],
-        "inputs": inputs[:12],
-        "outputs": outputs[:12],
+        "initializations": initializations,
+        "inputs": inputs,
+        "outputs": outputs,
         "functions": [
             {
-                "name": f["name"],
+                "name": f.get("qualified_name") or f["name"],
                 "parameters": [],
                 "start_line": f["start_line"],
                 "end_line": f["end_line"],
@@ -1161,6 +1379,8 @@ class _PythonAstSimulator:
         condition_result: str | None = None,
         color_override: str | None = None,
         call_frames: list[dict[str, Any]] | None = None,
+        timeline_tag: str | None = None,
+        timeline_detail: str | None = None,
     ) -> None:
         if len(self.steps) >= MAX_SIMULATION_STEPS:
             self.truncated = True
@@ -1170,6 +1390,17 @@ class _PythonAstSimulator:
             self.errors_and_hints.append({"line_number": max(1, line_number), **step_error})
 
         label, default_color = _PROCESS_META[process_type]
+        tl_tag, tl_detail = _derive_timeline_fields(
+            process_type=process_type,
+            flow_phase=flow_phase,
+            flow_badge=flow_badge,
+            changed_variables=changed_variables,
+            jump_summary=jump_summary,
+            whats_happening=whats_happening or explanation,
+            condition_expression=condition_expression,
+            timeline_tag=timeline_tag,
+            timeline_detail=timeline_detail,
+        )
         self.steps.append(
             {
                 "step_number": len(self.steps) + 1,
@@ -1180,6 +1411,8 @@ class _PythonAstSimulator:
                 "color_token": color_override or default_color,
                 "flow_phase": flow_phase,
                 "flow_badge": flow_badge,
+                "timeline_tag": tl_tag,
+                "timeline_detail": tl_detail,
                 "condition_expression": condition_expression,
                 "condition_result": condition_result,
                 "jump_summary": jump_summary,
@@ -2204,12 +2437,25 @@ def _simulate_multilang_cst(
         condition_expression: str | None = None,
         condition_result: str | None = None,
         call_frames: list[dict[str, Any]] | None = None,
+        timeline_tag: str | None = None,
+        timeline_detail: str | None = None,
     ) -> None:
         if len(steps) >= MAX_SIMULATION_STEPS:
             return
         if step_error is not None:
             errors_and_hints.append({"line_number": max(1, min(line_no, max(len(lines), 1))), **step_error})
         label, color = _PROCESS_META[ptype]
+        tl_tag, tl_detail = _derive_timeline_fields(
+            process_type=ptype,
+            flow_phase=flow_phase,
+            flow_badge=flow_badge,
+            changed_variables=changed_variables,
+            jump_summary=jump_summary,
+            whats_happening=whats_happening or explanation,
+            condition_expression=condition_expression,
+            timeline_tag=timeline_tag,
+            timeline_detail=timeline_detail,
+        )
         steps.append(
             {
                 "step_number": len(steps) + 1,
@@ -2220,6 +2466,8 @@ def _simulate_multilang_cst(
                 "color_token": color,
                 "flow_phase": flow_phase,
                 "flow_badge": flow_badge,
+                "timeline_tag": tl_tag,
+                "timeline_detail": tl_detail,
                 "condition_expression": condition_expression,
                 "condition_result": condition_result,
                 "jump_summary": jump_summary,
@@ -2496,16 +2744,108 @@ def _simulate_multilang_cst(
             whats_happening="Program Execution Complete",
         )
     else:
-        # Complete beginner-friendly line-by-line sequential, bounded-loop, and recursive CST tracer.
+        # Complete beginner-friendly line-by-line sequential, OOP, bounded-loop, and recursive CST tracer.
         user_funcs: dict[str, dict[str, Any]] = {}
         for fn in funcs:
             hdr = lines[fn["start_line"] - 1] if 1 <= fn["start_line"] <= len(lines) else ""
-            user_funcs[fn["name"]] = {
+            fn_entry = {
                 "name": fn["name"],
+                "qualified_name": fn.get("qualified_name") or fn["name"],
+                "class_name": fn.get("class_name"),
+                "is_override": bool(fn.get("is_override")),
                 "params": _parse_func_params(hdr, language),
                 "start_line": fn["start_line"],
                 "end_line": fn["end_line"],
             }
+            # Preserve first free function or main/entry while avoiding overriding distinct classes blindly
+            if fn["name"] not in user_funcs or fn_entry["class_name"] is None:
+                user_funcs[fn["name"]] = fn_entry
+
+        def _scan_brace_end(start_ln_1: int) -> int:
+            depth = 0
+            opened = False
+            for j in range(start_ln_1, len(lines) + 1):
+                for ch in lines[j - 1]:
+                    if ch == "{":
+                        depth += 1
+                        opened = True
+                    elif ch == "}":
+                        depth -= 1
+                        if opened and depth <= 0:
+                            return j
+            return start_ln_1
+
+        class_registry: dict[str, dict[str, Any]] = {}
+        class_hdr_re = re.compile(
+            r"^\s*(?:public\s+|private\s+|abstract\s+|export\s+)?(?:class|struct)\s+([A-Za-z_]\w*)(?:\s+(?:extends|:)\s+(?:public\s+|private\s+|protected\s+)?([A-Za-z_]\w*))?"
+        )
+        fn_span_set: list[tuple[int, int]] = [(f["start_line"], f["end_line"]) for f in funcs]
+        for idx_c, raw_c in enumerate(lines, start=1):
+            cm = class_hdr_re.match(raw_c)
+            if not cm:
+                continue
+            cname, parent_name = cm.group(1), cm.group(2)
+            c_end = _scan_brace_end(idx_c)
+            c_methods: dict[str, dict[str, Any]] = {}
+            for fn in funcs:
+                if fn.get("class_name") == cname or (idx_c < fn["start_line"] <= c_end and not fn.get("class_name")):
+                    hdr = lines[fn["start_line"] - 1] if 1 <= fn["start_line"] <= len(lines) else ""
+                    c_methods[fn["name"]] = {
+                        "name": fn["name"],
+                        "qualified_name": f"{cname}.{fn['name']}",
+                        "class_name": cname,
+                        "is_override": bool(fn.get("is_override")),
+                        "params": _parse_func_params(hdr, language),
+                        "start_line": fn["start_line"],
+                        "end_line": fn["end_line"],
+                    }
+            c_fields: list[tuple[str, str | None]] = []
+            for f_ln in range(idx_c + 1, c_end):
+                if any(s <= f_ln <= e for s, e in fn_span_set):
+                    continue
+                f_str = lines[f_ln - 1].strip()
+                if not f_str or f_str.startswith(("//", "/*", "*", "@")) or "(" in f_str.split("=", 1)[0]:
+                    continue
+                fd_m = _DECL_STMT_RE.match(f_str)
+                if fd_m:
+                    c_fields.extend(_parse_c_style_decl_items(fd_m.group(1)))
+            class_registry[cname] = {
+                "name": cname,
+                "parent": parent_name,
+                "start_line": idx_c,
+                "end_line": c_end,
+                "fields": c_fields,
+                "methods": c_methods,
+            }
+
+        def resolve_class_fields(cls_name: str) -> dict[str, Any]:
+            chain_cls: list[str] = []
+            seen_cls: set[str] = set()
+            cur_cls: str | None = cls_name
+            while cur_cls and cur_cls in class_registry and cur_cls not in seen_cls:
+                seen_cls.add(cur_cls)
+                chain_cls.append(cur_cls)
+                cur_cls = class_registry[cur_cls].get("parent")
+            fields: dict[str, Any] = {}
+            for cname_anc in reversed(chain_cls):
+                for fname, frhs in class_registry[cname_anc]["fields"]:
+                    if frhs is None:
+                        fields[fname] = _MissingValue((fname,), reason="uninitialized")
+                    else:
+                        ev_f = _SafeExprEvaluator(fields, set(), set(), integer_div=integer_div)
+                        fields[fname] = ev_f.eval(frhs)
+            return fields
+
+        def resolve_class_method(start_cls: str | None, method_name: str) -> tuple[str | None, dict[str, Any] | None]:
+            seen_cls: set[str] = set()
+            cur_cls = start_cls
+            while cur_cls and cur_cls in class_registry and cur_cls not in seen_cls:
+                seen_cls.add(cur_cls)
+                methods_map = class_registry[cur_cls]["methods"]
+                if method_name in methods_map:
+                    return cur_cls, methods_map[method_name]
+                cur_cls = class_registry[cur_cls].get("parent")
+            return None, None
 
         stdin_tokens = stdin_input.split() if stdin_input else []
         stdin_cursor = 0
@@ -2522,12 +2862,14 @@ def _simulate_multilang_cst(
             snap: dict[str, str] = {}
             all_names = list(dict.fromkeys(list(cur_env.keys()) + list(cur_uninit) + list(cur_await)))
             for k in all_names:
+                if k in {"this", "self"}:
+                    continue
                 if k in cur_await:
                     snap[k] = "awaiting_input"
                 elif k in cur_uninit:
                     snap[k] = "uninitialized"
                 else:
-                    snap[k] = str(cur_env[k]) if isinstance(cur_env[k], (int, float, bool)) else repr(cur_env[k])
+                    snap[k] = _format_display_value(cur_env[k], for_var=True)
             return snap
 
         def snapshot_frames(
@@ -2768,6 +3110,101 @@ def _simulate_multilang_cst(
             rebuilt = f"{prefix} {ret_val} {suffix}".strip()
             return eval_with_user_calls(rebuilt, ln, cur_env, cur_uninit, cur_await, last_cond_eval=last_cond_eval, is_return_stmt=is_return_stmt)
 
+        def exec_oop_method(
+            obj_ref: _CstObjectRef,
+            resolved_cls: str,
+            fn_info: dict[str, Any],
+            arg_vals: list[Any],
+            call_line: int,
+            is_override: bool,
+        ) -> Any:
+            method_name = fn_info["name"]
+            qualified_name = f"{resolved_cls}.{method_name}"
+            is_recursive = qualified_name in active_fn_names
+            if is_recursive and active_fn_names.count(qualified_name) >= MAX_RECURSION_TRACE_DEPTH:
+                raise _SimStaticError(
+                    "Recursion Depth Cap Reached",
+                    f"Recursive calls to `{qualified_name}()` exceeded maximum trace depth of {MAX_RECURSION_TRACE_DEPTH}.",
+                    "Ensure the recursive call approaches the base/halting condition.",
+                    line=call_line,
+                )
+
+            fn_env: dict[str, Any] = {"this": obj_ref, "self": obj_ref}
+            fn_uninit: set[str] = set()
+            fn_await: set[str] = set()
+            for fk, fv in obj_ref.fields.items():
+                if isinstance(fv, _MissingValue):
+                    fn_uninit.add(fk)
+                else:
+                    fn_env[fk] = fv
+            for idx_p, pname in enumerate(fn_info["params"]):
+                if idx_p < len(arg_vals):
+                    fn_env[pname] = arg_vals[idx_p]
+                    fn_uninit.discard(pname)
+
+            arg_disp = ", ".join(_format_display_value(v) for v in arg_vals)
+            call_expr = f"{qualified_name}({arg_disp})"
+            call_stack.append(call_expr)
+            active_fn_names.append(qualified_name)
+            cst_frames.append(
+                {
+                    "name": qualified_name,
+                    "param_names": list(fn_info["params"]),
+                    "call_expr": call_expr,
+                    "label": call_expr,
+                    "state": "active",
+                }
+            )
+            decl_cls = obj_ref.declared_class
+            base_method_cls = decl_cls if is_override and decl_cls and decl_cls != resolved_cls else class_registry.get(resolved_cls, {}).get("parent")
+            if is_override and base_method_cls:
+                b_note = f"Dynamic dispatch resolves runtime type `{resolved_cls}`, overriding `{base_method_cls}.{method_name}()`."
+            else:
+                b_note = f"Entered `{call_expr}` on `{obj_ref.runtime_class}` with its object fields in scope."
+            add_step(
+                fn_info["start_line"],
+                "FUNCTION_CALL",
+                f"Entered `{call_expr}` from line {call_line}.",
+                snapshot_vars(fn_env, fn_uninit, fn_await),
+                call_stack,
+                [],
+                flow_phase="FUNCTION_CALL",
+                flow_badge="OVERRIDE" if is_override else "CALL",
+                timeline_tag="Override" if is_override else "Call",
+                timeline_detail=f"{qualified_name}()",
+                jump_summary=f"Line {call_line} -> Dispatching `{call_expr}`",
+                whats_happening=f"{'Polymorphic Dispatch: ' if is_override else 'Calling '}`{call_expr}`",
+                beginner_note=b_note,
+                whats_not_happening=(
+                    f"Base `{base_method_cls}.{method_name}()` is overridden and does not execute."
+                    if is_override and base_method_cls
+                    else "Caller frame stays paused until this method finishes."
+                ),
+                changed_variables=list(fn_info["params"]),
+                call_frames=snapshot_frames(),
+            )
+            ret_val: Any = None
+            try:
+                _, ret_val = exec_range(
+                    fn_info["start_line"] + 1,
+                    fn_info["end_line"],
+                    fn_env,
+                    fn_uninit,
+                    fn_await,
+                    method_name,
+                    fn_info["params"],
+                    owner_obj=obj_ref,
+                    owner_cls=resolved_cls,
+                )
+            finally:
+                for fk in list(obj_ref.fields.keys()):
+                    if fk in fn_env:
+                        obj_ref.fields[fk] = fn_env[fk]
+                cst_frames.pop()
+                active_fn_names.pop()
+                call_stack.pop()
+            return ret_val
+
         def exec_user_function(target_name: str, arg_vals: list[Any], call_line: int) -> Any:
             fn_info = user_funcs[target_name]
             is_recursive = target_name in active_fn_names
@@ -2786,12 +3223,13 @@ def _simulate_multilang_cst(
                 if idx_p < len(arg_vals):
                     fn_env[pname] = arg_vals[idx_p]
 
-            call_expr = f"{target_name}({', '.join(str(v) for v in arg_vals)})"
+            disp_name = fn_info.get("qualified_name") or target_name
+            call_expr = f"{disp_name}({', '.join(_format_display_value(v) for v in arg_vals)})"
             call_stack.append(call_expr)
             active_fn_names.append(target_name)
             cst_frames.append(
                 {
-                    "name": target_name,
+                    "name": disp_name,
                     "param_names": list(fn_info["params"]),
                     "call_expr": call_expr,
                     "label": call_expr,
@@ -2807,6 +3245,8 @@ def _simulate_multilang_cst(
                 [],
                 flow_phase="RECURSIVE_CALL" if is_recursive else "FUNCTION_CALL",
                 flow_badge="RECUR" if is_recursive else "CALL",
+                timeline_tag="Call",
+                timeline_detail=f"{disp_name}()",
                 jump_summary=f"Line {call_line} -> Entering `{call_expr}`",
                 whats_happening=f"Calling `{call_expr}`",
                 beginner_note=f"Entered `{call_expr}` with its own local parameter frame.",
@@ -2831,6 +3271,12 @@ def _simulate_multilang_cst(
                 call_stack.pop()
             return ret_val
 
+        oop_new_re = re.compile(
+            r"^\s*(?:(?:public|private|protected|final|static|let|var|const|auto)\s+)?(?:([A-Za-z_]\w*)(?:\s*\*)*\s+)?([A-Za-z_]\w*)\s*=\s*new\s+([A-Za-z_]\w*)\s*\((.*)\)\s*;?\s*$"
+        )
+        method_call_re = re.compile(r"^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\((.*)\)\s*;?\s*$")
+        bare_call_re = re.compile(r"^\s*([A-Za-z_]\w*)\s*\((.*)\)\s*;?\s*$")
+
         def exec_range(
             start_ln: int,
             end_ln: int,
@@ -2840,6 +3286,8 @@ def _simulate_multilang_cst(
             cur_fn_name: str,
             cur_params: list[str],
             last_cond_eval: str | None = None,
+            owner_obj: _CstObjectRef | None = None,
+            owner_cls: str | None = None,
         ) -> tuple[bool, Any]:
             """Execute lines [start_ln..end_ln]. Return (returned, value)."""
             nonlocal stdin_cursor, needs_input
@@ -2850,13 +3298,102 @@ def _simulate_multilang_cst(
                 if (
                     not stripped
                     or stripped in {"{", "}", "};"}
-                    or stripped.startswith(("//", "/*", "*", "#"))
+                    or stripped.startswith(("//", "/*", "*", "#", "@"))
                     or header_re.match(raw_line)
                 ):
                     ln += 1
                     continue
 
                 evaluator = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
+
+                # 0. OOP Instantiation (`Employee emp = new PermanentEmployee();` or `let emp = new Sub();`)
+                oop_m = oop_new_re.match(stripped)
+                if oop_m:
+                    decl_type = (oop_m.group(1) or "").strip()
+                    var_name = oop_m.group(2).strip()
+                    runtime_cls = oop_m.group(3).strip()
+                    if decl_type in {"let", "var", "const", "auto"}:
+                        decl_type = ""
+                    cls_fields = resolve_class_fields(runtime_cls)
+                    obj_ref = _CstObjectRef(
+                        declared_class=decl_type or runtime_cls,
+                        runtime_class=runtime_cls,
+                        fields=cls_fields,
+                    )
+                    cur_env[var_name] = obj_ref
+                    cur_uninit.discard(var_name)
+                    cur_await.discard(var_name)
+                    upcast_clause = (
+                        f" (declared type `{decl_type}`)"
+                        if decl_type and decl_type != runtime_cls
+                        else ""
+                    )
+                    add_step(
+                        ln,
+                        "VARIABLE_ASSIGN",
+                        f"Constructed `{runtime_cls}` instance stored in `{var_name}`.",
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
+                        call_stack,
+                        [],
+                        flow_phase="INITIALIZE",
+                        flow_badge="NEW OBJ",
+                        timeline_tag="New Obj",
+                        timeline_detail=f"{var_name} = new {runtime_cls}()",
+                        jump_summary=f"Created `{runtime_cls}` object `{var_name}` at Line {ln}",
+                        whats_happening=f"Instantiating `{runtime_cls}` into `{var_name}`",
+                        beginner_note=f"Creates a `{runtime_cls}` object and stores its reference in `{var_name}`{upcast_clause}.",
+                        whats_not_happening=f"Instance methods on `{var_name}` do not execute until explicitly called.",
+                        changed_variables=[var_name],
+                        call_frames=snapshot_frames(),
+                    )
+                    ln += 1
+                    continue
+
+                # 0b. OOP Method Call (`emp.calculateSalary();` or `super.calculateSalary();`)
+                mc_m = method_call_re.match(stripped)
+                if mc_m and not stripped.startswith(("System.", "console.", "fmt.")):
+                    recv_name, meth_name, raw_margs = mc_m.groups()
+                    arg_vals = [
+                        eval_with_user_calls(a, ln, cur_env, cur_uninit, cur_await)[0]
+                        for a in _split_top_level_args(raw_margs)
+                    ]
+                    if recv_name == "super" and owner_obj is not None and owner_cls in class_registry:
+                        parent_cls = class_registry[owner_cls].get("parent")
+                        resolved_cls, fn_meta = resolve_class_method(parent_cls, meth_name)
+                        if resolved_cls and fn_meta is not None:
+                            exec_oop_method(owner_obj, resolved_cls, fn_meta, arg_vals, call_line=ln, is_override=False)
+                            ln += 1
+                            continue
+                    recv_obj = owner_obj if recv_name in {"this", "self"} else cur_env.get(recv_name)
+                    if isinstance(recv_obj, _CstObjectRef):
+                        resolved_cls, fn_meta = resolve_class_method(recv_obj.runtime_class, meth_name)
+                        if resolved_cls and fn_meta is not None:
+                            is_poly = bool(
+                                fn_meta.get("is_override")
+                                or (recv_obj.declared_class and recv_obj.declared_class != resolved_cls)
+                            )
+                            exec_oop_method(recv_obj, resolved_cls, fn_meta, arg_vals, call_line=ln, is_override=is_poly)
+                            ln += 1
+                            continue
+
+                # 0c. Standalone user function / sibling method call (`calculateSalary();` or `helper(x);`)
+                bc_m = bare_call_re.match(stripped)
+                if bc_m and bc_m.group(1) not in {"if", "while", "for", "switch", "return", "printf", "scanf", "puts", "sizeof"}:
+                    bf_name, raw_bargs = bc_m.groups()
+                    arg_vals = [
+                        eval_with_user_calls(a, ln, cur_env, cur_uninit, cur_await)[0]
+                        for a in _split_top_level_args(raw_bargs)
+                    ]
+                    if owner_obj is not None and owner_cls is not None:
+                        resolved_cls, fn_meta = resolve_class_method(owner_cls, bf_name)
+                        if resolved_cls and fn_meta is not None:
+                            exec_oop_method(owner_obj, resolved_cls, fn_meta, arg_vals, call_line=ln, is_override=False)
+                            ln += 1
+                            continue
+                    if bf_name in user_funcs:
+                        exec_user_function(bf_name, arg_vals, call_line=ln)
+                        ln += 1
+                        continue
 
                 # A. Input statements: C scanf / C++ cin / Go fmt.Scan
                 scanf_m = re.search(r"\bscanf\s*\((.*)\)\s*;?\s*$", stripped)
@@ -3066,7 +3603,7 @@ def _simulate_multilang_cst(
                     else:
                         ret_val = None
 
-                    ret_str = "void" if ret_val is None else (ret_val.placeholder_text() if isinstance(ret_val, _MissingValue) else str(ret_val))
+                    ret_str = "void" if ret_val is None else _format_display_value(ret_val)
                     is_recursive_base = (
                         cst_frames
                         and active_fn_names.count(cur_fn_name) >= 2
@@ -3315,7 +3852,9 @@ def _simulate_multilang_cst(
                                 cur_env[vname] = val
                                 cur_uninit.discard(vname)
                                 cur_await.discard(vname)
-                                init_descs.append(f"`{vname}` = `{val}`")
+                                if owner_obj is not None and vname in owner_obj.fields:
+                                    owner_obj.fields[vname] = val
+                                init_descs.append(f"`{vname}` = `{_format_display_value(val)}`")
 
                         if init_descs and not uninit_names:
                             add_step(
@@ -3437,7 +3976,9 @@ def _simulate_multilang_cst(
                     cur_env[var_name] = val
                     cur_uninit.discard(var_name)
                     cur_await.discard(var_name)
-                    val_disp = val.placeholder_text() if isinstance(val, _MissingValue) else str(val)
+                    if owner_obj is not None and var_name in owner_obj.fields:
+                        owner_obj.fields[var_name] = val
+                    val_disp = _format_display_value(val)
                     add_step(
                         ln,
                         "VARIABLE_ASSIGN",

@@ -275,3 +275,49 @@ def test_end_to_end_api_assessment_across_languages(
 
     report = client.get(f"/api/reports/{assessment_id}").json()
     assert report["evidence_graph"]["traceability_complete"] is True
+
+
+def test_java_oop_void_override_selects_oop_probe_not_return_loop_probe(client: TestClient) -> None:
+    java_oop = (
+        "class Employee {\n"
+        "    int salary;\n"
+        "    void calculateSalary() {\n"
+        '        System.out.println("Base");\n'
+        "    }\n"
+        "}\n"
+        "class PermanentEmployee extends Employee {\n"
+        "    int basicSalary = 30000;\n"
+        "    int allowance = 10000;\n"
+        "    @Override\n"
+        "    void calculateSalary() {\n"
+        "        salary = basicSalary + allowance;\n"
+        '        System.out.println("Permanent Employee Salary: " + salary);\n'
+        "    }\n"
+        "}\n"
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        Employee emp = new PermanentEmployee();\n"
+        "        emp.calculateSalary();\n"
+        "    }\n"
+        "}\n"
+    )
+    sub_resp = client.post(
+        "/api/submissions",
+        json={"student_ref": "student_java_oop", "language": "java", "source_code": java_oop},
+    )
+    assert sub_resp.status_code == 201
+    sub_id = sub_resp.json()["id"]
+    diag = sub_resp.json()["diagnostics"]
+    assert diag["is_valid"] is True
+    assert diag["structure_summary"]["topic_classification"] == "OOP & Polymorphism"
+
+    analyze_resp = client.post(f"/api/submissions/{sub_id}/analyze")
+    assert analyze_resp.status_code == 200
+    assessment_id = analyze_resp.json()["assessment_id"]
+
+    q1 = client.post(f"/api/assessments/{assessment_id}/start").json()
+    assert q1["template_id"] == "FUNC_OOP_OVERRIDE_01"
+    assert "moved inside a loop" not in q1["question"].lower()
+    assert q1["source_span"] is not None
+    assert q1["source_span"]["start_line"] >= 1
+

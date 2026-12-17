@@ -217,6 +217,13 @@ def _normalize_evidence_item(evidence_item: dict[str, Any]) -> dict[str, Any]:
         "loop_type",
         "name",
         "func_name",
+        "qualified_name",
+        "class_name",
+        "has_return",
+        "has_value_return",
+        "has_loop",
+        "is_void",
+        "is_override",
         "is_async",
         "seq",
         "sequence",
@@ -279,13 +286,60 @@ def _extract_bindings(metadata: dict[str, Any], required_bindings: list[str]) ->
     return bindings
 
 
+def _infer_function_traits(metadata: dict[str, Any], snippet: str) -> dict[str, Any]:
+    """Infer function applicability traits from metadata with snippet fallback."""
+    has_return = metadata.get("has_return")
+    if has_return is None:
+        has_return = bool(re.search(r"\breturn\b", snippet))
+    has_value_return = metadata.get("has_value_return")
+    if has_value_return is None:
+        has_value_return = bool(re.search(r"\breturn\s+[^\s;}]+", snippet))
+    has_loop = metadata.get("has_loop")
+    if has_loop is None:
+        has_loop = bool(re.search(r"\b(for|while|loop)\b", snippet))
+    is_void = metadata.get("is_void")
+    if is_void is None:
+        first_ln = snippet.splitlines()[0] if snippet else ""
+        is_void = bool(re.search(r"\bvoid\b|:\s*void\b", first_ln) or not has_value_return)
+    is_override = metadata.get("is_override")
+    if is_override is None:
+        is_override = bool(re.search(r"@Override\b|\boverride\b", snippet))
+    class_name = metadata.get("class_name")
+    return {
+        "has_return": bool(has_return),
+        "has_value_return": bool(has_value_return),
+        "has_loop": bool(has_loop),
+        "is_void": bool(is_void),
+        "is_override": bool(is_override and class_name),
+        "class_name": class_name,
+    }
+
+
+def _template_matches_traits(candidate: dict[str, Any], traits: dict[str, Any]) -> bool:
+    if candidate.get("concept") != "functions":
+        return True
+    if candidate.get("requires_oop_override") and not traits.get("is_override"):
+        return False
+    if candidate.get("requires_return") is True and not traits.get("has_return"):
+        return False
+    if candidate.get("requires_loop") is True and not traits.get("has_loop"):
+        return False
+    if candidate.get("requires_void") is True and not traits.get("is_void"):
+        return False
+    return True
+
+
 def _select_template(
     concept: str,
     language: str,
     template_id: str | None,
     previous_ids: set[str],
+    metadata: dict[str, Any] | None = None,
+    snippet: str = "",
 ) -> dict[str, Any]:
     template_map = _get_template_map()
+    traits = _infer_function_traits(metadata or {}, snippet) if concept == "functions" else {}
+
     if template_id is not None:
         if template_id not in template_map:
             raise ValueError(f"Unknown question template_id: '{template_id}'.")
@@ -304,6 +358,10 @@ def _select_template(
             raise ValueError(
                 f"Template '{template_id}' targets language '{tmpl_lang}', not '{language}'."
             )
+        if not _template_matches_traits(template, traits):
+            raise ValueError(
+                f"Template '{template_id}' is not applicable to the target function's AST/CST traits."
+            )
         return template
 
     for candidate in _load_templates():
@@ -312,6 +370,7 @@ def _select_template(
             candidate["concept"] == concept
             and candidate["template_id"] not in previous_ids
             and (tmpl_lang is None or tmpl_lang == language)
+            and _template_matches_traits(candidate, traits)
         ):
             return candidate
 
@@ -488,6 +547,8 @@ def generate_grounded_question(
         language=resolved_lang,
         template_id=template_id,
         previous_ids=previous_ids,
+        metadata=normalized["metadata"],
+        snippet=normalized.get("snippet", ""),
     )
     bindings = _extract_bindings(normalized["metadata"], template["required_bindings"])
 

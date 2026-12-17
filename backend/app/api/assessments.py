@@ -121,6 +121,7 @@ def _insert_event_for_decision(
         probe_mode=str(decision["probe_mode"]),
         original_code=str(q["original_code"]),
         mutated_code=q.get("mutated_code"),
+        source_span=q.get("source_span"),
         visual_trace=visual_trace,
     )
 

@@ -2,6 +2,23 @@ import { useMemo } from "react";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
 import StatusBadge from "./StatusBadge.jsx";
 
+function renderInlineCodePills(text) {
+  if (!text) {
+    return null;
+  }
+  const parts = String(text).split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code key={idx} className="inline-code-pill">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 function computeChangedLines(originalCode, mutatedCode) {
   const origLines = (originalCode || "").split("\n");
   const mutLines = (mutatedCode || "").split("\n");
@@ -184,8 +201,8 @@ export default function QuestionCard({
         </div>
       )}
 
-      <p style={{ fontSize: "0.98rem", fontWeight: 600, margin: "0 0 1rem" }}>
-        {question.question}
+      <p style={{ fontSize: "0.98rem", fontWeight: 600, margin: "0 0 1rem", lineHeight: 1.6 }}>
+        {renderInlineCodePills(question.question)}
       </p>
 
       <div className="grid-2" style={{ marginBottom: "1rem" }}>
@@ -207,21 +224,36 @@ export default function QuestionCard({
             <span>
               {question.mutated_code
                 ? "Controlled Counterfactual Mutation (AST Diff)"
-                : "Target Code Scope (No Mutation Required)"}
+                : "Target Code Scope (Target lines highlighted for inspection)"}
             </span>
             <span className="badge badge-amber">{activeLang.label} · {activeLang.parserLabel}</span>
           </div>
-          {(question.mutated_code ? mutLines : origLines).map((line, idx) => (
-            <div
-              key={`mut-${idx}`}
-              className={`diff-line ${
-                question.mutated_code && changed.has(idx) ? "diff-line-mutated" : ""
-              }`}
-            >
-              <span className="diff-line-no">{idx + 1}</span>
-              <span>{line || " "}</span>
-            </div>
-          ))}
+          {(question.mutated_code ? mutLines : origLines).map((line, idx) => {
+            const lineNum = idx + 1;
+            const span = question.source_span;
+            const isTargetScope =
+              !question.mutated_code &&
+              span &&
+              typeof span.start_line === "number" &&
+              typeof span.end_line === "number" &&
+              lineNum >= span.start_line &&
+              lineNum <= span.end_line;
+            return (
+              <div
+                key={`mut-${idx}`}
+                className={`diff-line ${
+                  question.mutated_code && changed.has(idx)
+                    ? "diff-line-mutated"
+                    : isTargetScope
+                    ? "diff-line-target"
+                    : ""
+                }`}
+              >
+                <span className="diff-line-no">{lineNum}</span>
+                <span>{line || " "}</span>
+              </div>
+            );
+          })}
         </div>
       </div>
 

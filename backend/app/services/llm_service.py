@@ -155,6 +155,28 @@ def _matches_invariant(
         if inv_id == "INV_2":
             return bool(re.search(r"\b(exits?\s+early|first\s+iteration|stops?\s+loop)\b", lowered))
 
+    if template_id == "FUNC_OOP_OVERRIDE_01":
+        cls_name = bindings.get("class_name", "").lower()
+        if inv_id == "INV_1":
+            return bool(
+                (cls_name and cls_name in lowered)
+                or re.search(r"\b(subclass|runtime|dynamic\s+dispatch|overridden|child\s+class)\b", lowered)
+            )
+        if inv_id == "INV_2":
+            return bool(re.search(r"\b(parent|base\s+class|superclass|falls?\s+back|inherit)\b", lowered))
+
+    if template_id == "FUNC_RETURN_ONLY_01":
+        if inv_id == "INV_1":
+            return bool(re.search(r"\b(none|nothing|compile|error|no\s+value|void)\b", lowered))
+        if inv_id == "INV_2":
+            return bool(re.search(r"\b(early|exits?|stops?|immediately|before)\b", lowered))
+
+    if template_id == "FUNC_VOID_EFFECT_01":
+        if inv_id == "INV_1":
+            return bool(re.search(r"\b(side\s+effect|mutat|field|variable|print|output|console|stdout)\b", lowered))
+        if inv_id == "INV_2":
+            return bool(re.search(r"\b(cannot|can't|assign|expression|error|void|no\s+value)\b", lowered))
+
     # Generic token-overlap fallback for custom/explain/apply templates.
     stopwords = {"the", "a", "an", "is", "are", "to", "of", "in", "on", "and", "or", "for", "with", "that", "this"}
     desc_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", description.lower()) if tok not in stopwords and len(tok) > 2}

@@ -3,35 +3,10 @@ import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 import CodeEditor from "./CodeEditor.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 
-const COLOR_HEX_MAP = {
-  purple: { bg: "rgba(168, 85, 247, 0.24)", text: "#e9d5ff" },
-  amber: { bg: "rgba(245, 158, 11, 0.24)", text: "#fde68a" },
-  red: { bg: "rgba(239, 68, 68, 0.24)", text: "#fecaca" },
-  cyan: { bg: "rgba(6, 182, 212, 0.24)", text: "#a5f3fc" },
-  emerald: { bg: "rgba(16, 185, 129, 0.24)", text: "#a7f3d0" },
-  blue: { bg: "rgba(59, 130, 246, 0.24)", text: "#bfdbfe" },
-  green: { bg: "rgba(34, 197, 94, 0.24)", text: "#bbf7d0" },
-  pink: { bg: "rgba(236, 72, 153, 0.24)", text: "#fbcfe8" },
-};
-
-function renderFormattedNote(text) {
-  if (!text) {
-    return null;
-  }
-  const parts = String(text).split(/(`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
-      return (
-        <code key={idx} className="inline-code-pill">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
-}
-
 function shortBlockTag(step) {
+  if (step.timeline_tag) {
+    return step.timeline_tag;
+  }
   if (step.process_type === "PREPROCESSOR") {
     return "Inc";
   }
@@ -201,9 +176,22 @@ function AnimatedLinkedListSvg({ nodes }) {
 }
 
 export function CodeStructureSummary({ report }) {
+  const [showAll, setShowAll] = useState(false);
+
   if (!report) {
     return null;
   }
+
+  const inits = report.initializations || [];
+  const inputs = report.inputs || [];
+  const outputs = report.outputs || [];
+  const funcs = report.functions || [];
+  const hasMoreItems =
+    inits.length > 5 || inputs.length + outputs.length > 5 || funcs.length > 5;
+  const visibleInits = showAll ? inits : inits.slice(0, 5);
+  const visibleInputs = showAll ? inputs : inputs.slice(0, 3);
+  const visibleOutputs = showAll ? outputs : outputs.slice(0, 3);
+  const visibleFuncs = showAll ? funcs : funcs.slice(0, 5);
 
   return (
     <div className="evidence-item" aria-label="Code Structure Report">
@@ -218,7 +206,19 @@ export function CodeStructureSummary({ report }) {
         }}
       >
         <strong style={{ fontSize: "0.92rem" }}>Code Structure Summary</strong>
-        <StatusBadge status="COUNTERFACTUAL" labelOverride={report.topic_classification} />
+        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+          {hasMoreItems && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
+              onClick={() => setShowAll((prev) => !prev)}
+            >
+              {showAll ? "Show compact" : "Show all items"}
+            </button>
+          )}
+          <StatusBadge status="COUNTERFACTUAL" labelOverride={report.topic_classification} />
+        </div>
       </div>
       <div
         style={{
@@ -237,9 +237,9 @@ export function CodeStructureSummary({ report }) {
           }}
         >
           <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
-            Declarations / Inits ({report.initializations?.length || 0})
+            Declarations / Inits ({inits.length})
           </div>
-          {(report.initializations || []).slice(0, 4).map((init, i) => (
+          {visibleInits.map((init, i) => (
             <div key={i}>
               L{init.line}: {init.variables.join(", ")}
               {init.status ? ` (${init.status})` : ""}
@@ -256,14 +256,14 @@ export function CodeStructureSummary({ report }) {
           }}
         >
           <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
-            Inputs &amp; Outputs ({(report.inputs?.length || 0) + (report.outputs?.length || 0)})
+            Inputs &amp; Outputs ({inputs.length + outputs.length})
           </div>
-          {(report.inputs || []).slice(0, 2).map((inp, i) => (
+          {visibleInputs.map((inp, i) => (
             <div key={`in-${i}`}>
               L{inp.line}: {inp.kind} ({(inp.variables || []).join(", ")})
             </div>
           ))}
-          {(report.outputs || []).slice(0, 2).map((out, i) => (
+          {visibleOutputs.map((out, i) => (
             <div key={`out-${i}`}>L{out.line}: {out.kind}</div>
           ))}
         </div>
@@ -277,9 +277,9 @@ export function CodeStructureSummary({ report }) {
           }}
         >
           <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
-            Functions ({report.functions?.length || 0})
+            Functions ({funcs.length})
           </div>
-          {(report.functions || []).slice(0, 3).map((fn, i) => (
+          {visibleFuncs.map((fn, i) => (
             <div key={i}>
               {fn.name}() · L{fn.start_line}–L{fn.end_line}
             </div>
@@ -767,35 +767,83 @@ export default function ExecutionSimulator({
 
           <details className="gantt-details">
             <summary>Step Timeline ({totalSteps} steps)</summary>
-            <div className="gantt-scroll" style={{ marginTop: "0.85rem" }}>
+            <div className="gantt-legend" aria-label="Timeline color key">
+              <span className="gantt-legend-item">
+                <span className="gantt-legend-dot" style={{ background: "#3b82f6" }} />
+                Init / Assign
+              </span>
+              <span className="gantt-legend-item">
+                <span className="gantt-legend-dot" style={{ background: "#a855f7" }} />
+                Call / Override
+              </span>
+              <span className="gantt-legend-item">
+                <span className="gantt-legend-dot" style={{ background: "#f59e0b" }} />
+                Condition True
+              </span>
+              <span className="gantt-legend-item">
+                <span className="gantt-legend-dot" style={{ background: "#ef4444" }} />
+                Cond False / Error
+              </span>
+              <span className="gantt-legend-item">
+                <span className="gantt-legend-dot" style={{ background: "#10b981" }} />
+                Output / Return
+              </span>
+            </div>
+
+            <div className="gantt-scroll" style={{ marginTop: "0.65rem" }}>
               <div className="gantt-track" role="list" aria-label="Step-by-step execution blocks">
                 {steps.map((step, idx) => {
-                  const palette = COLOR_HEX_MAP[step.color_token] || COLOR_HEX_MAP.blue;
+                  const tone = step.color_token || "blue";
                   const isActive = idx === stepIndex;
                   const isFuture = idx > stepIndex;
+                  const tagText = step.timeline_tag || shortBlockTag(step);
+                  const detailText =
+                    step.timeline_detail ||
+                    (step.changed_variables?.length
+                      ? step.changed_variables.join(", ")
+                      : step.whats_happening || step.flow_badge || "");
                   return (
                     <button
                       key={step.step_number}
                       type="button"
                       role="listitem"
-                      className={`gantt-block ${isActive ? "gantt-block-active" : ""} ${
-                        isFuture ? "gantt-block-future" : ""
-                      }`}
-                      style={{ background: palette.bg, color: palette.text }}
+                      className={`gantt-block gantt-tone-${tone} ${
+                        isActive ? "gantt-block-active" : ""
+                      } ${isFuture ? "gantt-block-future" : ""}`}
                       onClick={() => {
                         setIsPlaying(false);
                         setEditMode(false);
                         setStepIndex(idx);
                       }}
-                      title={`Step ${step.step_number} (Line ${step.line_number}): ${step.whats_happening || step.explanation}`}
+                      title={`Step ${step.step_number} (Line ${step.line_number}) — ${tagText}: ${
+                        step.whats_happening || step.explanation
+                      }`}
                     >
-                      <span>S{step.step_number}: {shortBlockTag(step)}</span>
-                      <span style={{ opacity: 0.85, fontSize: "0.68rem" }}>L{step.line_number}</span>
+                      <span className="gantt-tile-meta">
+                        S{step.step_number} · L{step.line_number}
+                      </span>
+                      <span className="gantt-tile-tag">{tagText}</span>
+                      <span className="gantt-tile-detail">{detailText}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
+
+            {activeStep && (
+              <div className="gantt-flow-strip" aria-live="polite">
+                <strong>
+                  Step {activeStep.step_number} / {totalSteps}
+                </strong>
+                <span>·</span>
+                <code>
+                  Line {activeStep.line_number}
+                  {activeStep.next_line_number ? ` → Line ${activeStep.next_line_number}` : " → End"}
+                </code>
+                <span>·</span>
+                <span>{activeStep.jump_summary || activeStep.whats_happening}</span>
+              </div>
+            )}
           </details>
         </>
       )}

@@ -54,6 +54,7 @@ class QuestionPayloadResponse(BaseModel):
     probe_mode: str
     original_code: str
     mutated_code: str | None = None
+    source_span: dict[str, int] | None = None
     visual_trace: dict[str, Any] | None = None
 
 

@@ -150,15 +150,42 @@ def extract_code_evidence(source_code: str, language: str = "python") -> dict[st
 
     raw_evidence: dict[str, list[dict[str, Any]]] = {cid: [] for cid in enabled_ids}
 
-    for node in ast.walk(tree):
+    def _visit_py(node: ast.AST, enclosing_class: str | None = None) -> None:
+        next_class = node.name if isinstance(node, ast.ClassDef) else enclosing_class
         if "functions" in raw_evidence and isinstance(
             node, (ast.FunctionDef, ast.AsyncFunctionDef)
         ):
             start_line = node.lineno
             end_line = node.end_lineno or node.lineno
+            has_value_return = False
+            has_any_return = False
+            has_loop = False
+            sub_stack: list[ast.AST] = list(node.body)
+            while sub_stack:
+                sub = sub_stack.pop()
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                if isinstance(sub, ast.Return):
+                    has_any_return = True
+                    if sub.value is not None:
+                        has_value_return = True
+                elif isinstance(sub, (ast.For, ast.AsyncFor, ast.While)):
+                    has_loop = True
+                sub_stack.extend(ast.iter_child_nodes(sub))
+            ann_void = (
+                isinstance(node.returns, ast.Constant) and node.returns.value is None
+            )
+            qualified_name = f"{enclosing_class}.{node.name}" if enclosing_class else node.name
             raw_evidence["functions"].append(
                 {
                     "name": node.name,
+                    "qualified_name": qualified_name,
+                    "class_name": enclosing_class,
+                    "has_return": has_any_return,
+                    "has_value_return": has_value_return,
+                    "has_loop": has_loop,
+                    "is_void": ann_void or not has_value_return,
+                    "is_override": False,
                     "is_async": isinstance(node, ast.AsyncFunctionDef),
                     "start_line": start_line,
                     "end_line": end_line,
@@ -190,6 +217,11 @@ def extract_code_evidence(source_code: str, language: str = "python") -> dict[st
                 traversal = _match_linked_list_traversal(node, lines)
                 if traversal is not None:
                     raw_evidence["linked_list_traversal"].append(traversal)
+
+        for child in ast.iter_child_nodes(node):
+            _visit_py(child, next_class)
+
+    _visit_py(tree)
 
     evidence = {cid: items for cid, items in raw_evidence.items() if items}
     for items in evidence.values():

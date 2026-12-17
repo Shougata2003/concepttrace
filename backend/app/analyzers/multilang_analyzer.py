@@ -146,6 +146,76 @@ def _extract_snippet(lines: list[str], start_line: int, end_line: int) -> str:
     return "\n".join(lines[start_line - 1 : end_line])
 
 
+_CLASS_CONTAINER_NODE_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "class_declaration",
+        "class_specifier",
+        "struct_specifier",
+        "struct_item",
+        "impl_item",
+        "interface_declaration",
+    }
+)
+
+
+def _extract_class_name(node: tree_sitter.Node) -> str | None:
+    """Extract enclosing class, struct, interface, or impl type identifier."""
+    for field in ("name", "type"):
+        child = node.child_by_field_name(field)
+        if child is not None and child.text:
+            text = child.text.decode("utf-8", errors="replace").strip()
+            if text:
+                return text.split("<", 1)[0].strip()
+    for child in node.children:
+        if child.type in {"identifier", "type_identifier"} and child.text:
+            return child.text.decode("utf-8", errors="replace").strip()
+    return None
+
+
+def _inspect_cst_function_traits(
+    node: tree_sitter.Node,
+    func_types: frozenset[str],
+    snippet: str,
+    lines: list[str],
+    start_line: int,
+) -> dict[str, bool]:
+    """Inspect CST descendants and signature for return, loop, void, and override traits."""
+    has_return = False
+    has_value_return = False
+    has_loop = False
+
+    stack: list[tree_sitter.Node] = list(node.children)
+    while stack:
+        cur = stack.pop()
+        ctype = cur.type
+        if ctype in func_types or ctype in _CLASS_CONTAINER_NODE_TYPES:
+            continue
+        if ctype in _LOOP_NODE_TYPES:
+            has_loop = True
+        elif ctype in {"return_statement", "return_expression"}:
+            has_return = True
+            named_kids = [c for c in cur.children if c.is_named]
+            if named_kids:
+                has_value_return = True
+        stack.extend(cur.children)
+
+    header_line = lines[start_line - 1] if 1 <= start_line <= len(lines) else ""
+    prev_line = lines[start_line - 2] if start_line >= 2 else ""
+    sig_text = f"{prev_line}\n{header_line}"
+    is_override = bool(re.search(r"@Override\b|\boverride\b", f"{sig_text}\n{snippet.splitlines()[0] if snippet else ''}"))
+    is_void = bool(
+        re.search(r"\bvoid\b|:\s*void\b", header_line)
+        or (not has_value_return and not has_return)
+    )
+    return {
+        "has_return": has_return,
+        "has_value_return": has_value_return,
+        "has_loop": has_loop,
+        "is_void": is_void,
+        "is_override": is_override,
+    }
+
+
 def _extract_function_name(node: tree_sitter.Node, language: str) -> str:
     """Extract the declared function or method identifier from a CST node."""
     if language in {"c", "cpp"}:
@@ -397,23 +467,31 @@ def extract_multilang_evidence(source_code: str, language: str = "python") -> di
     func_types = _FUNCTION_NODE_TYPES.get(lang, frozenset())
     traversal_loop_types = _TRAVERSAL_LOOP_TYPES.get(lang, frozenset())
 
-    stack: list[tree_sitter.Node] = [tree.root_node]
+    stack: list[tuple[tree_sitter.Node, str | None]] = [(tree.root_node, None)]
     while stack:
-        node = stack.pop()
+        node, enclosing_class = stack.pop()
         ntype = node.type
+        next_class = _extract_class_name(node) if ntype in _CLASS_CONTAINER_NODE_TYPES else enclosing_class
 
         if "functions" in raw_evidence and ntype in func_types:
             start_line = int(node.start_point[0]) + 1
             end_line = int(node.end_point[0]) + 1
+            fn_name = _extract_function_name(node, lang)
+            snippet = _extract_snippet(lines, start_line, end_line)
+            traits = _inspect_cst_function_traits(node, func_types, snippet, lines, start_line)
+            qualified_name = f"{enclosing_class}.{fn_name}" if enclosing_class else fn_name
             raw_evidence["functions"].append(
                 {
                     "language": lang,
-                    "name": _extract_function_name(node, lang),
+                    "name": fn_name,
+                    "qualified_name": qualified_name,
+                    "class_name": enclosing_class,
                     "is_async": False,
                     "start_line": start_line,
                     "end_line": end_line,
-                    "snippet": _extract_snippet(lines, start_line, end_line),
+                    "snippet": snippet,
                     "confidence": 1.0,
+                    **traits,
                 }
             )
         elif ntype in _LOOP_NODE_TYPES:
@@ -445,7 +523,7 @@ def extract_multilang_evidence(source_code: str, language: str = "python") -> di
                     raw_evidence["linked_list_traversal"].append(traversal)
 
         for child in reversed(node.children):
-            stack.append(child)
+            stack.append((child, next_class))
 
     evidence = {cid: items for cid, items in raw_evidence.items() if items}
     for items in evidence.values():

@@ -366,12 +366,37 @@
     ]
   },
   {
+    "template_id": "FUNC_OOP_OVERRIDE_01",
+    "concept": "functions",
+    "language": null,
+    "question_type": "predict",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "requires_oop_override": true,
+    "required_bindings": ["func_name", "class_name"],
+    "prompt_template": "If a parent-type reference holds a `{class_name}` instance and calls `{func_name}()`, which implementation executes at runtime and what changes if `@Override` in `{class_name}` is removed?",
+    "followup_trace_prompt": "Trace the dynamic method dispatch step by step starting from the object's runtime type `{class_name}`.",
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Dynamic dispatch runs the overridden `{func_name}` method in runtime subclass `{class_name}` rather than the base class method."
+      },
+      {
+        "id": "INV_2",
+        "description": "Removing `{class_name}`'s overridden `{func_name}` causes calls on that instance to fall back to the parent class implementation."
+      }
+    ]
+  },
+  {
     "template_id": "FUNC_PREDICT_01",
     "concept": "functions",
     "language": null,
     "question_type": "predict",
     "requires_mutation": false,
     "mutation_kind": null,
+    "requires_return": true,
+    "requires_loop": true,
     "required_bindings": ["func_name"],
     "prompt_template": "In function `{func_name}`, what changes for callers if its `return` statement is omitted or moved inside a loop?",
     "followup_trace_prompt": "Trace a sample call to `{func_name}` showing what value is returned to the caller in both cases.",
@@ -384,6 +409,53 @@
       {
         "id": "INV_2",
         "description": "Moving `return` inside a loop exits `{func_name}` immediately on the first iteration it executes."
+      }
+    ]
+  },
+  {
+    "template_id": "FUNC_RETURN_ONLY_01",
+    "concept": "functions",
+    "language": null,
+    "question_type": "predict",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "requires_return": true,
+    "requires_loop": false,
+    "required_bindings": ["func_name"],
+    "prompt_template": "In function `{func_name}`, how does the behavior change for callers if its `return` statement is omitted or returns before finishing computation?",
+    "followup_trace_prompt": "Trace a sample call to `{func_name}` showing what value reaches the caller on normal return versus early/missing return.",
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "Omitting `return` prevents `{func_name}` from supplying its computed value to the caller (`None` / compilation error in typed languages)."
+      },
+      {
+        "id": "INV_2",
+        "description": "Returning early exits `{func_name}` immediately before subsequent statements run."
+      }
+    ]
+  },
+  {
+    "template_id": "FUNC_VOID_EFFECT_01",
+    "concept": "functions",
+    "language": null,
+    "question_type": "explain",
+    "requires_mutation": false,
+    "mutation_kind": null,
+    "requires_void": true,
+    "required_bindings": ["func_name"],
+    "prompt_template": "Since `{func_name}` does not return a value (`void` / no `return`), how does it produce its observable effect, and what happens if a caller tries to assign `{func_name}()` to a variable?",
+    "followup_trace_prompt": "Trace which state variables, fields, or console output `{func_name}` updates when invoked.",
+    "visual_trace": null,
+    "rubric_invariants": [
+      {
+        "id": "INV_1",
+        "description": "`{func_name}` communicates through side effects such as mutating fields/variables or writing output rather than returning a value."
+      },
+      {
+        "id": "INV_2",
+        "description": "A caller cannot meaningfully use `{func_name}()` inside a value assignment or arithmetic expression."
       }
     ]
   },

@@ -301,6 +301,20 @@ def _check_multilang_semantics(
         r"^\s*(?:const\s+|static\s+|unsigned\s+|signed\s+|let(?:\s+mut)?\s+|var\s+)?(?:int|long|short|float|double|char|bool|boolean|size_t|String|string|auto|let(?:\s+mut)?|var|const)\s+(.+?)\s*;?\s*$"
     )
     uninit_vars: set[str] = set()
+    fn_ranges = [
+        (int(fn["start_line"]), int(fn["end_line"]))
+        for fn in evidence.get("functions", [])
+        if fn.get("start_line") and fn.get("end_line")
+    ]
+    has_classes = any(
+        re.match(r"^\s*(?:public\s+|private\s+|abstract\s+)?(?:class|struct)\s+[A-Za-z_]\w*", ln)
+        for ln in lines
+    )
+
+    def _inside_function_body(line_no: int) -> bool:
+        if not fn_ranges:
+            return True
+        return any(s <= line_no <= e for s, e in fn_ranges)
 
     # Check unreachable code, scanf &, format-argument count, div-by-zero, and uninit reads.
     for idx, line in enumerate(lines, start=1):
@@ -406,25 +420,26 @@ def _check_multilang_semantics(
                         )
             continue
 
-        # Track uninitialized declarations vs assignments
+        # Track uninitialized declarations vs assignments (skip class/struct fields)
         decl_m = decl_re.match(stripped)
         if decl_m and "(" not in stripped.split("=", 1)[0]:
-            for vname, vrhs in _parse_c_style_decl_items(decl_m.group(1)):
-                if vrhs is None:
-                    uninit_vars.add(vname)
-                else:
-                    for ident in re.findall(r"\b([A-Za-z_]\w*)\b", vrhs):
-                        if ident in uninit_vars:
-                            issues.append(
-                                {
-                                    "line": idx,
-                                    "category": "Uninitialized Variable",
-                                    "severity": "warning",
-                                    "message": f"Variable `{ident}` is used on line {idx} before being initialized.",
-                                    "fix_hint": f"Assign a value to `{ident}` before referencing it.",
-                                }
-                            )
-                    uninit_vars.discard(vname)
+            if not has_classes or _inside_function_body(idx):
+                for vname, vrhs in _parse_c_style_decl_items(decl_m.group(1)):
+                    if vrhs is None:
+                        uninit_vars.add(vname)
+                    else:
+                        for ident in re.findall(r"\b([A-Za-z_]\w*)\b", vrhs):
+                            if ident in uninit_vars:
+                                issues.append(
+                                    {
+                                        "line": idx,
+                                        "category": "Uninitialized Variable",
+                                        "severity": "warning",
+                                        "message": f"Variable `{ident}` is used on line {idx} before being initialized.",
+                                        "fix_hint": f"Assign a value to `{ident}` before referencing it.",
+                                    }
+                                )
+                        uninit_vars.discard(vname)
             continue
 
         assign_m = re.match(r"^\s*([A-Za-z_]\w*)\s*=\s*(.+?)\s*;?\s*$", stripped)

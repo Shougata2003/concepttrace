@@ -488,5 +488,45 @@ def test_python_recursive_sum_emits_call_frames_and_unwinds() -> None:
         assert expected in all_labels, f"Missing expected Python call frame: {expected}"
 
 
+def test_java_oop_override_dispatch_prevents_sentinel_leak_and_classifies_accurately() -> None:
+    java_oop = (
+        "class Employee {\n"
+        "    int salary;\n"
+        "    void calculateSalary() {\n"
+        '        System.out.println("Calculating salary...");\n'
+        "    }\n"
+        "}\n"
+        "class PermanentEmployee extends Employee {\n"
+        "    int basicSalary = 30000;\n"
+        "    int allowance = 10000;\n"
+        "    @Override\n"
+        "    void calculateSalary() {\n"
+        "        salary = basicSalary + allowance;\n"
+        '        System.out.println("Permanent Employee Salary: " + salary);\n'
+        "    }\n"
+        "}\n"
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        Employee emp = new PermanentEmployee();\n"
+        "        emp.calculateSalary();\n"
+        "    }\n"
+        "}\n"
+    )
+    res = simulate_code_execution(java_oop, language="java")
+    assert res["status"] == "ok"
+    assert res["final_output"] == "Permanent Employee Salary: 40000\n"
 
+    report = res["code_structure_report"]
+    assert report["topic_classification"] == "OOP & Polymorphism"
+    fn_names = [fn["name"] for fn in report["functions"]]
+    assert "Employee.calculateSalary" in fn_names
+    assert "PermanentEmployee.calculateSalary" in fn_names
+    assert "Main.main" in fn_names
 
+    serialized = str(res)
+    assert "_MissingValue" not in serialized
+    assert "<uninitialized: new>" not in serialized
+
+    assert any(s.get("timeline_tag") == "New Obj" for s in res["steps"])
+    assert any(s.get("timeline_tag") == "Override" for s in res["steps"])
+    assert any(s["variables"].get("emp") == "PermanentEmployee instance (ref: Employee)" for s in res["steps"])
