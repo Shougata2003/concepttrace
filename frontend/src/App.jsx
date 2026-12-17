@@ -73,6 +73,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  const [stdinInput, setStdinInput] = useState("");
   const [submissionSimSummary, setSubmissionSimSummary] = useState(null);
   const [simulation, setSimulation] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
@@ -235,6 +236,7 @@ export default function App() {
         student_ref: studentRef.trim(),
         language,
         source_code: sourceCode,
+        stdin_input: stdinInput,
       });
       if (sub.simulation_summary) {
         setSubmissionSimSummary(sub.simulation_summary);
@@ -256,18 +258,19 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [studentRef, language, sourceCode]);
+  }, [studentRef, language, sourceCode, stdinInput]);
 
   const handleRunSimulation = useCallback(
-    async (switchToSimulatorView = false) => {
+    async (switchToSimulatorView = false, stdinOverride = undefined) => {
       if (!sourceCode.trim()) {
         setSimError("Please write or paste code before running the Step Simulator.");
         return;
       }
+      const effectiveStdin = stdinOverride !== undefined ? stdinOverride : stdinInput;
       setSimLoading(true);
       setSimError(null);
       try {
-        const simResult = await simulateCode(sourceCode, language);
+        const simResult = await simulateCode(sourceCode, language, effectiveStdin);
         setSimulation(simResult);
         if (simResult.diagnostics) {
           setDiagnostics(simResult.diagnostics);
@@ -285,7 +288,7 @@ export default function App() {
         setSimLoading(false);
       }
     },
-    [sourceCode, language]
+    [sourceCode, language, stdinInput]
   );
 
   const handleStartProbe = useCallback(async () => {
@@ -593,6 +596,8 @@ export default function App() {
                 onStudentRefChange={setStudentRef}
                 sourceCode={sourceCode}
                 onSourceCodeChange={handleSourceCodeChange}
+                stdinInput={stdinInput}
+                onStdinInputChange={setStdinInput}
                 diagnostics={diagnostics}
                 analysis={analysis}
                 loading={loading}
@@ -604,7 +609,7 @@ export default function App() {
                 simulationSummary={simulation || submissionSimSummary}
                 simLoading={simLoading}
                 simError={simError}
-                onRunSimulation={() => handleRunSimulation(false)}
+                onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
               />
             )}
 
@@ -637,9 +642,11 @@ export default function App() {
                 <ExecutionSimulator
                   sourceCode={sourceCode}
                   language={language}
+                  stdinInput={stdinInput}
+                  onStdinInputChange={setStdinInput}
                   onSourceCodeChange={handleSourceCodeChange}
                   onLanguageChange={handleLanguageChange}
-                  onRunSimulation={() => handleRunSimulation(false)}
+                  onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
                   simLoading={simLoading}
                   simulation={simulation}
                   issues={diagnostics?.whats_wrong || []}

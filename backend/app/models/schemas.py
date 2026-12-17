@@ -7,6 +7,7 @@ class SubmissionCreateRequest(BaseModel):
     student_ref: str = Field(min_length=1, max_length=128)
     language: str = Field(default="python")
     source_code: str
+    stdin_input: str = Field(default="", max_length=4000)
 
 
 class SubmissionResponse(BaseModel):
@@ -140,3 +141,4 @@ class AuthResponse(BaseModel):
 class SimulateRequest(BaseModel):
     source_code: str
     language: str = "python"
+    stdin_input: str = Field(default="", max_length=4000)

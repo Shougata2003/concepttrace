@@ -290,3 +290,113 @@ def test_c_hello_world_emits_ordered_steps_and_stdout(client: TestClient) -> Non
     assert sim_summary["total_steps"] >= 4
 
 
+def test_c_scanf_sum_with_and_without_stdin(client: TestClient) -> None:
+    c_code = (
+        "#include <stdio.h>\n\n"
+        "int main(void) {\n"
+        "    int a, b;\n\n"
+        '    printf("Enter two integers: ");\n'
+        '    scanf("%d %d", &a, &b);\n\n'
+        '    printf("Sum = %d\\n", a + b);\n\n'
+        "    return 0;\n"
+        "}\n"
+    )
+
+    with_input = simulate_code_execution(c_code, language="c", stdin_input="5 7")
+    assert with_input["status"] == "ok"
+    assert with_input["needs_input"] is False
+    assert with_input["final_output"] == "Enter two integers: Sum = 12\n"
+    assert "Sum = ab" not in with_input["final_output"]
+
+    step_lines = {s["line_number"] for s in with_input["steps"]}
+    assert 4 in step_lines  # int a, b;
+    assert 7 in step_lines  # scanf("%d %d", &a, &b);
+
+    decl_step = next(s for s in with_input["steps"] if s["line_number"] == 4)
+    assert decl_step["process_type"] == "DECLARE"
+    assert decl_step["variables"]["a"] == "uninitialized"
+    assert decl_step["variables"]["b"] == "uninitialized"
+    assert decl_step["whats_not_happening"]
+
+    scanf_step = next(s for s in with_input["steps"] if s["line_number"] == 7)
+    assert scanf_step["process_type"] == "INPUT_READ"
+    assert scanf_step["variables"]["a"] == "5"
+    assert scanf_step["variables"]["b"] == "7"
+    assert set(scanf_step["changed_variables"]) == {"a", "b"}
+
+    inits = with_input["code_structure_report"]["initializations"]
+    declared_vars = [v for item in inits for v in item["variables"]]
+    assert "a" in declared_vars
+    assert "b" in declared_vars
+
+    # Without stdin_input: must mark needs_input=True and never emit "Sum = ab".
+    without_input = simulate_code_execution(c_code, language="c", stdin_input="")
+    assert without_input["status"] == "ok"
+    assert without_input["needs_input"] is True
+    assert "Sum = ab" not in without_input["final_output"]
+    wait_step = next(s for s in without_input["steps"] if s["line_number"] == 7)
+    assert "waits" in wait_step["beginner_note"].lower() or "pause" in wait_step["beginner_note"].lower()
+    assert wait_step["whats_not_happening"]
+
+    # Verify /api/simulate accepts stdin_input.
+    api_resp = client.post(
+        "/api/simulate",
+        json={"source_code": c_code, "language": "c", "stdin_input": "5 7"},
+    )
+    assert api_resp.status_code == 200
+    assert api_resp.json()["final_output"] == "Enter two integers: Sum = 12\n"
+
+
+def test_c_scanf_missing_ampersand_emits_step_error() -> None:
+    bad_scanf = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int a;\n"
+        '    scanf("%d", a);\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    res = simulate_code_execution(bad_scanf, language="c", stdin_input="10")
+    assert res["status"] == "ok"
+    assert len(res["errors_and_hints"]) >= 1
+    scanf_step = next(s for s in res["steps"] if s["line_number"] == 4)
+    assert scanf_step["step_error"] is not None
+    assert "&a" in scanf_step["step_error"]["fix_hint"]
+
+
+def test_python_input_and_loop_if_else_beginner_fields() -> None:
+    py_input_code = (
+        'name = input("Name: ")\n'
+        "age = int(input())\n"
+        'print(f"Hi {name}, {age + 1}")\n'
+    )
+    with_in = simulate_code_execution(py_input_code, language="python", stdin_input="Ada\n25")
+    assert with_in["status"] == "ok"
+    assert with_in["needs_input"] is False
+    assert with_in["final_output"] == "Name: Hi Ada, 26\n"
+
+    no_in = simulate_code_execution(py_input_code, language="python", stdin_input="")
+    assert no_in["status"] == "ok"
+    assert no_in["needs_input"] is True
+    assert "needs input" in no_in["final_output"]
+
+    loop_branch_code = (
+        "total = 0\n"
+        "for i in range(3):\n"
+        "    if i % 2 == 0:\n"
+        "        total += i\n"
+        "    else:\n"
+        "        total += 0\n"
+        "print(total)\n"
+    )
+    lb_res = simulate_code_execution(loop_branch_code, language="python")
+    assert lb_res["status"] == "ok"
+    assert lb_res["final_output"] == "2\n"
+    loop_steps = [s for s in lb_res["steps"] if s["loop_state"] is not None]
+    assert len(loop_steps) >= 3
+    assert any(s["loop_state"]["iteration"] == 1 for s in loop_steps)
+    cond_steps = [s for s in lb_res["steps"] if s["flow_phase"] == "CONDITION_EVAL" and "else" in s["whats_not_happening"].lower()]
+    assert len(cond_steps) >= 1
+
+
+

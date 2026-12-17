@@ -11,6 +11,8 @@ from app.analyzers.multilang_analyzer import (
 from app.engine.execution_simulator import (
     _build_multilang_structure_report,
     _extract_python_structure_report,
+    _parse_c_style_decl_items,
+    _split_top_level_args,
 )
 
 _PYTHON_BUILTINS: Final[frozenset[str]] = frozenset(dir(builtins))
@@ -256,6 +258,25 @@ def _check_python_semantics(tree: ast.Module, lines: list[str]) -> list[dict[str
 
     _check_block_vars(tree.body, set(defined_globals))
 
+    # Check Python literal division/modulo by zero.
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+            and isinstance(node.right, ast.Constant)
+            and isinstance(node.right.value, (int, float))
+            and node.right.value == 0
+        ):
+            issues.append(
+                {
+                    "line": node.lineno,
+                    "category": "Division by Zero Risk",
+                    "severity": "warning",
+                    "message": "Division or modulo by `0` will raise `ZeroDivisionError` at runtime.",
+                    "fix_hint": "Use a non-zero divisor or guard the division with `if divisor != 0:`.",
+                }
+            )
+
     # Deduplicate identical line+message findings.
     deduped: list[dict[str, Any]] = []
     seen: set[tuple[int | None, str]] = set()
@@ -275,10 +296,18 @@ def _check_multilang_semantics(
     """Run static semantic checks for C, C++, Java, JS, TS, Rust, and Go."""
     issues: list[dict[str, Any]] = []
     lines = source_code.splitlines()
+    spec_re = re.compile(r"%%|%[-+ 0#]*(?:\d+)?(?:\.\d+)?[hlL]*([diuoxXfFeEgGcsp])")
+    decl_re = re.compile(
+        r"^\s*(?:const\s+|static\s+|unsigned\s+|signed\s+|let(?:\s+mut)?\s+|var\s+)?(?:int|long|short|float|double|char|bool|boolean|size_t|String|string|auto|let(?:\s+mut)?|var|const)\s+(.+?)\s*;?\s*$"
+    )
+    uninit_vars: set[str] = set()
 
-    # Check unreachable code after `return ...;` inside simple brace blocks.
+    # Check unreachable code, scanf &, format-argument count, div-by-zero, and uninit reads.
     for idx, line in enumerate(lines, start=1):
         stripped = line.strip()
+        if not stripped or stripped.startswith(("//", "/*", "*", "#")):
+            continue
+
         if re.match(r"^(?:return\b[^;]*;|break;|continue;)\s*$", stripped):
             if idx < len(lines):
                 next_stripped = lines[idx].strip()
@@ -292,6 +321,127 @@ def _check_multilang_semantics(
                             "fix_hint": "Remove unreachable statements after `return`/`break` or move them before the exit statement.",
                         }
                     )
+
+        # Division or modulo by literal zero (`x / 0` or `x % 0`) outside string literals
+        code_no_strings = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', stripped)
+        if re.search(r"(?<![/<>!=])(?:/|%)\s*0(?![.\d])", code_no_strings) and "/*" not in code_no_strings and "//" not in code_no_strings:
+            issues.append(
+                {
+                    "line": idx,
+                    "category": "Division by Zero Risk",
+                    "severity": "warning",
+                    "message": f"Possible division or modulo by zero on line {idx}.",
+                    "fix_hint": "Ensure the divisor is non-zero before dividing or add a guard condition.",
+                }
+            )
+
+        # C scanf checks: missing `&` on scalar vars + format count mismatch + track input-initialized vars
+        scanf_m = re.search(r"\bscanf\s*\((.*)\)\s*;?", stripped)
+        if scanf_m:
+            sargs = _split_top_level_args(scanf_m.group(1))
+            if sargs and sargs[0].startswith('"') and sargs[0].endswith('"'):
+                fmt = sargs[0][1:-1]
+                specs = [m.group(1) for m in spec_re.finditer(fmt) if m.group(0) != "%%"]
+                targets = sargs[1:]
+                if len(specs) != len(targets):
+                    issues.append(
+                        {
+                            "line": idx,
+                            "category": "Format Specifier Mismatch",
+                            "severity": "warning",
+                            "message": f"`scanf` format string expects {len(specs)} argument(s), but {len(targets)} target(s) were passed.",
+                            "fix_hint": "Match each `%` specifier in `scanf` with one corresponding `&variable` argument.",
+                        }
+                    )
+                for sp, raw_arg in zip(specs, targets):
+                    cleaned = raw_arg.strip()
+                    vname = cleaned.lstrip("&").strip()
+                    uninit_vars.discard(vname)
+                    if sp != "s" and not cleaned.startswith("&") and re.fullmatch(r"[A-Za-z_]\w*", cleaned):
+                        issues.append(
+                            {
+                                "line": idx,
+                                "category": "Input Pointer Risk",
+                                "severity": "warning",
+                                "message": f"`scanf` on line {idx} passes `{cleaned}` without `&` for `%{sp}`.",
+                                "fix_hint": f"Use `&{cleaned}` so `scanf` receives the memory address of `{cleaned}`.",
+                            }
+                        )
+            continue
+
+        # C++ cin / Go fmt.Scan / Java Scanner also initialize targets
+        if re.search(r"\b(?:std::)?cin\s*>>|\bfmt\.Scan(?:ln|f)?\s*\(", stripped):
+            for tok in re.findall(r"\b([A-Za-z_]\w*)\b", stripped):
+                uninit_vars.discard(tok)
+            continue
+
+        # printf format count check + uninitialized var usage check
+        printf_m = re.search(r"\b(?:printf|fmt\.Printf)\s*\((.*)\)\s*;?", stripped)
+        if printf_m:
+            pargs = _split_top_level_args(printf_m.group(1))
+            if pargs and pargs[0].startswith('"') and pargs[0].endswith('"'):
+                fmt = pargs[0][1:-1]
+                specs = [m.group(1) for m in spec_re.finditer(fmt) if m.group(0) != "%%"]
+                if "*" not in fmt and len(specs) != len(pargs) - 1:
+                    issues.append(
+                        {
+                            "line": idx,
+                            "category": "Format Specifier Mismatch",
+                            "severity": "warning",
+                            "message": f"`printf` format string has {len(specs)} specifier(s) but {len(pargs) - 1} value argument(s).",
+                            "fix_hint": "Pass one argument for each `%` format specifier (or use `%%` for a literal `%`).",
+                        }
+                    )
+            for arg_expr in pargs[1:]:
+                for ident in re.findall(r"\b([A-Za-z_]\w*)\b", arg_expr):
+                    if ident in uninit_vars:
+                        issues.append(
+                            {
+                                "line": idx,
+                                "category": "Uninitialized Variable",
+                                "severity": "warning",
+                                "message": f"Variable `{ident}` is used in output on line {idx} before being assigned or read.",
+                                "fix_hint": f"Initialize `{ident}` or read input into it (e.g. via `scanf`) before using it.",
+                            }
+                        )
+            continue
+
+        # Track uninitialized declarations vs assignments
+        decl_m = decl_re.match(stripped)
+        if decl_m and "(" not in stripped.split("=", 1)[0]:
+            for vname, vrhs in _parse_c_style_decl_items(decl_m.group(1)):
+                if vrhs is None:
+                    uninit_vars.add(vname)
+                else:
+                    for ident in re.findall(r"\b([A-Za-z_]\w*)\b", vrhs):
+                        if ident in uninit_vars:
+                            issues.append(
+                                {
+                                    "line": idx,
+                                    "category": "Uninitialized Variable",
+                                    "severity": "warning",
+                                    "message": f"Variable `{ident}` is used on line {idx} before being initialized.",
+                                    "fix_hint": f"Assign a value to `{ident}` before referencing it.",
+                                }
+                            )
+                    uninit_vars.discard(vname)
+            continue
+
+        assign_m = re.match(r"^\s*([A-Za-z_]\w*)\s*=\s*(.+?)\s*;?\s*$", stripped)
+        if assign_m and not stripped.startswith(("if", "else", "while", "for", "return")):
+            lhs_var, rhs_expr = assign_m.groups()
+            for ident in re.findall(r"\b([A-Za-z_]\w*)\b", rhs_expr):
+                if ident in uninit_vars:
+                    issues.append(
+                        {
+                            "line": idx,
+                            "category": "Uninitialized Variable",
+                            "severity": "warning",
+                            "message": f"Variable `{ident}` is read on line {idx} before receiving a value.",
+                            "fix_hint": f"Assign `{ident}` or read it from input before using it.",
+                        }
+                    )
+            uninit_vars.discard(lhs_var)
 
     # Check infinite loop patterns (`while (true)` / `while (1)` / `for (;;)` without break/return).
     for lp in evidence.get("loops", []):
@@ -366,6 +516,8 @@ def run_comprehensive_diagnostics(
                 "plain_english_summary": "Unsupported language requested.",
                 "topic_classification": "Invalid",
                 "initializations": [],
+                "inputs": [],
+                "outputs": [],
                 "functions": [],
                 "conditions": [],
                 "loops": [],
@@ -401,6 +553,8 @@ def run_comprehensive_diagnostics(
                 ),
                 "topic_classification": "Parse Error",
                 "initializations": [],
+                "inputs": [],
+                "outputs": [],
                 "functions": [],
                 "conditions": [],
                 "loops": [],
@@ -426,7 +580,11 @@ def run_comprehensive_diagnostics(
         whats_right.append(f"Defined {len(structure['functions'])} function(s): {fn_list}.")
     if structure["initializations"]:
         whats_right.append(
-            f"Traced {len(structure['initializations'])} variable initialization(s)."
+            f"Declared/initialized variables across {len(structure['initializations'])} statement(s)."
+        )
+    if structure.get("inputs") or structure.get("outputs"):
+        whats_right.append(
+            f"Detected {len(structure.get('inputs', []))} input read(s) and {len(structure.get('outputs', []))} output statement(s)."
         )
     if structure["loops"]:
         whats_right.append(f"Detected {len(structure['loops'])} loop construct(s).")

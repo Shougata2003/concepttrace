@@ -193,3 +193,23 @@ def test_structure_summary_has_no_raw_markdown_markers() -> None:
     assert "**" not in summary_text
     assert "Functions & Expressions" in summary_text
 
+
+def test_diagnostics_flags_scanf_missing_ampersand_and_format_mismatch() -> None:
+    bad_c = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int a, b;\n"
+        '    scanf("%d %d", &a, b);\n'
+        '    printf("Sum = %d %d\\n", a);\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    report = run_comprehensive_diagnostics(bad_c, "c")
+    assert report["is_valid"] is False
+    categories = {item["category"] for item in report["whats_wrong"]}
+    assert "Input Pointer Risk" in categories
+    assert "Format Specifier Mismatch" in categories
+    for item in report["whats_wrong"]:
+        assert item["fix_hint"]
+
+

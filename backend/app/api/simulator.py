@@ -18,6 +18,7 @@ def simulate_submission(payload: SimulateRequest) -> dict[str, Any]:
     result = simulate_code_execution(
         source_code=payload.source_code,
         language=payload.language,
+        stdin_input=payload.stdin_input,
     )
     if result["status"] != "ok":
         raise HTTPException(

@@ -73,10 +73,10 @@ export function checkHealth() {
   return request("/health", { method: "GET" });
 }
 
-export function createSubmission({ student_ref, language = "python", source_code }) {
+export function createSubmission({ student_ref, language = "python", source_code, stdin_input = "" }) {
   return request("/submissions", {
     method: "POST",
-    body: JSON.stringify({ student_ref, language, source_code }),
+    body: JSON.stringify({ student_ref, language, source_code, stdin_input }),
   });
 }
 
@@ -152,10 +152,10 @@ export function getCurrentUser(token) {
   });
 }
 
-export function simulateCode(sourceCode, language = "python") {
+export function simulateCode(sourceCode, language = "python", stdinInput = "") {
   return request("/simulate", {
     method: "POST",
-    body: JSON.stringify({ source_code: sourceCode, language }),
+    body: JSON.stringify({ source_code: sourceCode, language, stdin_input: stdinInput }),
   });
 }
 

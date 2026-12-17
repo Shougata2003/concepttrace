@@ -8,10 +8,15 @@ function cleanPlainText(text) {
   return typeof text === "string" ? text.replace(/\*\*/g, "") : text;
 }
 
-function ProgramOutputPanel({ diagnostics, simulationSummary }) {
+function ProgramOutputPanel({ diagnostics, simulationSummary, stdinInput }) {
   const [copied, setCopied] = useState(false);
 
   const hasIssues = diagnostics && !diagnostics.is_valid;
+  const needsInputNotice =
+    !hasIssues &&
+    Boolean(simulationSummary?.needs_input) &&
+    !(stdinInput || "").trim();
+  const promptList = (simulationSummary?.input_prompts || []).join(", ") || "program values";
   const hasOutput =
     simulationSummary &&
     simulationSummary.final_output !== undefined &&
@@ -83,6 +88,18 @@ function ProgramOutputPanel({ diagnostics, simulationSummary }) {
           </button>
         </div>
       </div>
+
+      {needsInputNotice && (
+        <div
+          className="alert-box alert-amber"
+          role="status"
+          style={{ marginBottom: "0.65rem", fontSize: "0.86rem" }}
+        >
+          This program waits for input ({promptList}). Enter values like <code>5 7</code> in{" "}
+          <strong>Program Input (stdin)</strong> and click <strong>Check &amp; Analyze Code</strong>{" "}
+          or <strong>Run &amp; Visualize Process</strong> to compute the exact output.
+        </div>
+      )}
 
       <pre
         className="stdout-terminal"
@@ -245,6 +262,8 @@ export default function Home({
   onStudentRefChange,
   sourceCode,
   onSourceCodeChange,
+  stdinInput = "",
+  onStdinInputChange,
   diagnostics,
   analysis,
   loading,
@@ -322,6 +341,40 @@ export default function Home({
               />
             </div>
 
+            <div>
+              <label
+                htmlFor="home-stdin-input"
+                style={{
+                  display: "block",
+                  fontSize: "0.86rem",
+                  fontWeight: 700,
+                  marginBottom: "0.3rem",
+                }}
+              >
+                Program Input (stdin) — Optional
+              </label>
+              <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                <input
+                  id="home-stdin-input"
+                  type="text"
+                  className="input-field"
+                  style={{ flex: 1, minWidth: "200px" }}
+                  value={stdinInput}
+                  onChange={(e) => onStdinInputChange?.(e.target.value)}
+                  placeholder="Optional input values (e.g., 5 7 for scanf / cin / input)"
+                />
+                {stdinInput && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => onStdinInputChange?.("")}
+                  >
+                    Clear Input
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
               <button
                 type="button"
@@ -336,7 +389,7 @@ export default function Home({
                 type="button"
                 className="btn btn-amber"
                 disabled={simLoading || !sourceCode.trim()}
-                onClick={onRunSimulation}
+                onClick={() => onRunSimulation?.()}
               >
                 {simLoading ? "Simulating..." : "Run & Visualize Process"}
               </button>
@@ -354,6 +407,7 @@ export default function Home({
           <ProgramOutputPanel
             diagnostics={diagnostics}
             simulationSummary={simulationSummary}
+            stdinInput={stdinInput}
           />
         </section>
       </div>
@@ -368,6 +422,8 @@ export default function Home({
         <ExecutionSimulator
           sourceCode={sourceCode}
           language={language}
+          stdinInput={stdinInput}
+          onStdinInputChange={onStdinInputChange}
           onSourceCodeChange={onSourceCodeChange}
           onLanguageChange={onLanguageChange}
           onRunSimulation={onRunSimulation}

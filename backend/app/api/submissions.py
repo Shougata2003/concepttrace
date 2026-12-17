@@ -65,12 +65,19 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
             },
         )
 
-    sim_result = simulate_code_execution(payload.source_code, language=lang)
+    sim_result = simulate_code_execution(
+        payload.source_code,
+        language=lang,
+        stdin_input=payload.stdin_input,
+    )
     simulation_summary = {
         "status": sim_result.get("status", "ok"),
         "final_output": sim_result.get("final_output", ""),
         "total_steps": sim_result.get("total_steps", 0),
         "truncated": bool(sim_result.get("truncated", False)),
+        "needs_input": bool(sim_result.get("needs_input", False)),
+        "input_prompts": sim_result.get("input_prompts", []),
+        "errors_and_hints": sim_result.get("errors_and_hints", []),
     }
 
     created_at = utc_now_iso()
