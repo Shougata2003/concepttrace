@@ -176,7 +176,7 @@ function DiagnosticReportPanel({
           className="evidence-item"
           style={{ borderColor: "var(--accent-red)", background: "rgba(239, 68, 68, 0.08)" }}
         >
-          <strong style={{ fontSize: "0.94rem", color: "#fca5a5" }}>
+          <strong style={{ fontSize: "0.94rem", color: "var(--accent-red)" }}>
             Issues Found ({whatsWrong.length})
           </strong>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem", marginTop: "0.55rem" }}>
@@ -203,7 +203,7 @@ function DiagnosticReportPanel({
                 <p style={{ margin: "0.3rem 0 0.25rem", fontSize: "0.9rem", color: "var(--text-primary)" }}>
                   {issue.message}
                 </p>
-                <p style={{ margin: 0, fontSize: "0.86rem", color: "#fde68a" }}>
+                <p style={{ margin: 0, fontSize: "0.86rem", color: "var(--accent-amber)", fontWeight: 600 }}>
                   <strong>Fix hint:</strong> {issue.fix_hint}
                 </p>
               </div>
@@ -217,7 +217,7 @@ function DiagnosticReportPanel({
           className="evidence-item"
           style={{ borderColor: "var(--accent-green)", background: "rgba(16, 185, 129, 0.07)" }}
         >
-          <strong style={{ fontSize: "0.94rem", color: "#6ee7b7" }}>
+          <strong style={{ fontSize: "0.94rem", color: "var(--accent-green)" }}>
             Verified Checks ({whatsRight.length})
           </strong>
           <ul style={{ margin: "0.45rem 0 0", paddingLeft: "1.25rem", fontSize: "0.9rem" }}>

@@ -399,4 +399,94 @@ def test_python_input_and_loop_if_else_beginner_fields() -> None:
     assert len(cond_steps) >= 1
 
 
+def test_c_recursive_sum_emits_indented_call_frames_and_unwinding() -> None:
+    c_rec = (
+        "int sum(int k) {\n"
+        "  if (k > 0) {\n"
+        "    return k + sum(k - 1);\n"
+        "  } else {\n"
+        "    return 0;\n"
+        "  }\n"
+        "}\n"
+        "int main() {\n"
+        "  int result = sum(3);\n"
+        '  printf("%d", result);\n'
+        "  return 0;\n"
+        "}\n"
+    )
+    res = simulate_code_execution(c_rec, language="c")
+
+    assert res["status"] == "ok"
+    assert res["final_output"] == "6"
+
+    all_labels = [
+        frame["label"]
+        for step in res["steps"]
+        for frame in step.get("call_frames", [])
+    ]
+    for expected in (
+        "sum(3) = 3 + sum(2)",
+        "sum(2) = 2 + sum(1)",
+        "sum(1) = 1 + sum(0)",
+        "sum(0) = 0",
+        "sum(1) = 1 + 0 = 1",
+        "sum(2) = 2 + 1 = 3",
+        "sum(3) = 3 + 3 = 6",
+    ):
+        assert expected in all_labels, f"Missing expected call frame: {expected}"
+
+    # Verify ordered progression of push -> base_case -> unwind labels.
+    assert all_labels.index("sum(3) = 3 + sum(2)") < all_labels.index("sum(0) = 0")
+    assert all_labels.index("sum(0) = 0") < all_labels.index("sum(3) = 3 + 3 = 6")
+
+    base_step = next(
+        s
+        for s in res["steps"]
+        if any(f["label"] == "sum(0) = 0" and f["state"] == "base_case" for f in s["call_frames"])
+    )
+    assert "halting condition" in base_step["beginner_note"].lower()
+    assert "`0`" in base_step["beginner_note"]
+
+    expand_step = next(
+        s
+        for s in res["steps"]
+        if any(f["label"] == "sum(3) = 3 + sum(2)" and f["state"] == "active" for f in s["call_frames"])
+    )
+    assert "`3 > 0`" in expand_step["beginner_note"]
+    assert "`sum(2)`" in expand_step["beginner_note"]
+
+
+def test_python_recursive_sum_emits_call_frames_and_unwinds() -> None:
+    py_rec = (
+        "def sum_n(k):\n"
+        "    if k > 0:\n"
+        "        return k + sum_n(k - 1)\n"
+        "    else:\n"
+        "        return 0\n\n"
+        "result = sum_n(3)\n"
+        "print(result)\n"
+    )
+    res = simulate_code_execution(py_rec, language="python")
+
+    assert res["status"] == "ok"
+    assert res["final_output"] == "6\n"
+
+    all_labels = [
+        frame["label"]
+        for step in res["steps"]
+        for frame in step.get("call_frames", [])
+    ]
+    for expected in (
+        "sum_n(3) = 3 + sum_n(2)",
+        "sum_n(2) = 2 + sum_n(1)",
+        "sum_n(1) = 1 + sum_n(0)",
+        "sum_n(0) = 0",
+        "sum_n(1) = 1 + 0 = 1",
+        "sum_n(2) = 2 + 1 = 3",
+        "sum_n(3) = 3 + 3 = 6",
+    ):
+        assert expected in all_labels, f"Missing expected Python call frame: {expected}"
+
+
+
 

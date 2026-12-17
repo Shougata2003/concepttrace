@@ -69,18 +69,18 @@ function getPasswordStrengthHint(password) {
     const remaining = 8 - password.length;
     return {
       text: `Minimum 8 characters (${remaining} more character${remaining === 1 ? "" : "s"} needed)`,
-      color: "#fcd34d",
+      color: "var(--accent-amber)",
     };
   }
   if (password.length < 12) {
     return {
       text: "Meets minimum 8 characters — good length",
-      color: "#7dd3fc",
+      color: "var(--accent-blue)",
     };
   }
   return {
     text: `Strong password length (${password.length} characters)`,
-    color: "#6ee7b7",
+    color: "var(--accent-green)",
   };
 }
 

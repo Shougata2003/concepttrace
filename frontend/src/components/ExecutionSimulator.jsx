@@ -4,15 +4,32 @@ import CodeEditor from "./CodeEditor.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 
 const COLOR_HEX_MAP = {
-  purple: { bg: "rgba(168, 85, 247, 0.26)", text: "#f3e8ff" },
-  amber: { bg: "rgba(245, 158, 11, 0.28)", text: "#fef3c7" },
-  red: { bg: "rgba(239, 68, 68, 0.28)", text: "#fee2e2" },
-  cyan: { bg: "rgba(6, 182, 212, 0.28)", text: "#cffafe" },
-  emerald: { bg: "rgba(16, 185, 129, 0.28)", text: "#d1fae5" },
-  blue: { bg: "rgba(59, 130, 246, 0.28)", text: "#dbeafe" },
-  green: { bg: "rgba(34, 197, 94, 0.28)", text: "#dcfce7" },
-  pink: { bg: "rgba(236, 72, 153, 0.28)", text: "#fce7f3" },
+  purple: { bg: "rgba(168, 85, 247, 0.24)", text: "#e9d5ff" },
+  amber: { bg: "rgba(245, 158, 11, 0.24)", text: "#fde68a" },
+  red: { bg: "rgba(239, 68, 68, 0.24)", text: "#fecaca" },
+  cyan: { bg: "rgba(6, 182, 212, 0.24)", text: "#a5f3fc" },
+  emerald: { bg: "rgba(16, 185, 129, 0.24)", text: "#a7f3d0" },
+  blue: { bg: "rgba(59, 130, 246, 0.24)", text: "#bfdbfe" },
+  green: { bg: "rgba(34, 197, 94, 0.24)", text: "#bbf7d0" },
+  pink: { bg: "rgba(236, 72, 153, 0.24)", text: "#fbcfe8" },
 };
+
+function renderFormattedNote(text) {
+  if (!text) {
+    return null;
+  }
+  const parts = String(text).split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code key={idx} className="inline-code-pill">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
 function shortBlockTag(step) {
   if (step.process_type === "PREPROCESSOR") {
@@ -45,33 +62,30 @@ function shortBlockTag(step) {
   return map[step.flow_phase] || step.process_label;
 }
 
-function inlineGutterTag(step) {
-  if (!step) {
-    return null;
+function frameClassName(state) {
+  if (state === "base_case") {
+    return "call-frame-card call-frame-base";
   }
-  if (step.flow_badge) {
-    return step.flow_badge;
+  if (state === "returning") {
+    return "call-frame-card call-frame-returning";
   }
-  const map = {
-    PREPROCESSOR: "INC",
-    DECLARE: "DECL",
-    INPUT_READ: "INPUT",
-    CONSOLE_OUTPUT: "PRINT",
-    POINTER_ADVANCE: "PTR",
-    STEP_ERROR: "ERR",
-  };
-  if (map[step.process_type]) {
-    return map[step.process_type];
+  if (state === "active") {
+    return "call-frame-card call-frame-active";
   }
-  const phaseMap = {
-    INITIALIZE: "INIT",
-    CONDITION_EVAL: step.condition_result === "FALSE" ? "SKIP" : "COND",
-    LOOP_BACK: "BACK",
-    RECURSIVE_CALL: "RECUR",
-    RETURN: "RET",
-    TERMINATE: "END",
-  };
-  return phaseMap[step.flow_phase] || null;
+  return "call-frame-card call-frame-waiting";
+}
+
+function frameStateBadge(state) {
+  if (state === "base_case") {
+    return "base case";
+  }
+  if (state === "returning") {
+    return "returning";
+  }
+  if (state === "active") {
+    return "active";
+  }
+  return null;
 }
 
 function AnimatedLinkedListSvg({ nodes }) {
@@ -83,14 +97,7 @@ function AnimatedLinkedListSvg({ nodes }) {
   const width = Math.max(460, nodes.length * spacing + 40);
 
   return (
-    <div
-      style={{
-        border: "1px solid var(--border-subtle)",
-        borderRadius: "8px",
-        background: "var(--bg-canvas)",
-        padding: "0.85rem",
-      }}
-    >
+    <div className="evidence-item">
       <div
         style={{
           fontSize: "0.84rem",
@@ -128,7 +135,7 @@ function AnimatedLinkedListSvg({ nodes }) {
           const x = 28 + idx * spacing;
           const isNull = node.id === "null";
           const hasPtr = node.pointers && node.pointers.length > 0;
-          const stroke = isNull ? "#f59e0b" : hasPtr ? "#10b981" : "#374151";
+          const stroke = isNull ? "#f59e0b" : hasPtr ? "#10b981" : "#64748b";
 
           return (
             <g key={node.id}>
@@ -137,7 +144,7 @@ function AnimatedLinkedListSvg({ nodes }) {
                   <text
                     x={x + 48}
                     y={24}
-                    fill="#6ee7b7"
+                    fill="#10b981"
                     fontSize="12"
                     fontWeight="700"
                     textAnchor="middle"
@@ -158,7 +165,7 @@ function AnimatedLinkedListSvg({ nodes }) {
                 width={96}
                 height={44}
                 rx={8}
-                fill="#111827"
+                fill="var(--bg-panel)"
                 stroke={stroke}
                 strokeWidth="2"
                 strokeDasharray={isNull ? "5 3" : undefined}
@@ -166,7 +173,7 @@ function AnimatedLinkedListSvg({ nodes }) {
               <text
                 x={x + 48}
                 y={79}
-                fill={isNull ? "#fcd34d" : "#e5e7eb"}
+                fill={isNull ? "#f59e0b" : "var(--text-primary)"}
                 fontSize="14"
                 fontWeight="700"
                 textAnchor="middle"
@@ -374,31 +381,41 @@ export default function ExecutionSimulator({
     return visited;
   }, [steps, stepIndex]);
 
-  const progressPct =
-    totalSteps > 1 ? Math.round((stepIndex / (totalSteps - 1)) * 100) : totalSteps === 1 ? 100 : 0;
   const isCompleted = totalSteps > 0 && stepIndex >= totalSteps - 1;
   const varEntries = Object.entries(activeStep?.variables || {});
   const prevVars = prevStep?.variables || {};
   const changedSet = new Set(activeStep?.changed_variables || []);
-  const activeTag = inlineGutterTag(activeStep);
+  const callFrames = activeStep?.call_frames || [];
 
   const needsInputNotice =
     Boolean(simulation?.needs_input) && !(simulation?.stdin_used || "").trim();
   const promptText = (simulation?.input_prompts || []).join(", ") || "program inputs";
 
+  const handlePrimaryNextOrRestart = () => {
+    setIsPlaying(false);
+    setEditMode(false);
+    if (isCompleted) {
+      setStepIndex(0);
+    } else {
+      setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.15rem" }}>
-      {/* Top Card — Live Execution Control */}
-      <section className="panel" aria-labelledby="live-exec-control-heading">
+      {/* Primary Above-the-Fold Two-Column Simulator Card */}
+      <section className="panel" aria-labelledby="stepper-main-heading">
         <div className="panel-header">
-          <div>
-            <h2 id="live-exec-control-heading" className="panel-title">
-              Live Execution Control
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+            <h2 id="stepper-main-heading" className="panel-title">
+              Step-by-Step Execution
             </h2>
-            <p style={{ margin: "0.2rem 0 0", fontSize: "0.88rem", color: "var(--text-secondary)" }}>
-              Monitor, edit, provide optional stdin, and step through execution ({(simulation?.language || language).toUpperCase()})
-            </p>
+            <StatusBadge
+              status="COUNTERFACTUAL"
+              labelOverride={(simulation?.language || language).toUpperCase()}
+            />
           </div>
+
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
             <button
               type="button"
@@ -408,7 +425,7 @@ export default function ExecutionSimulator({
                 setEditMode((v) => !v);
               }}
             >
-              {editMode ? "View Execution Spotlight" : "Edit / Paste Code"}
+              {editMode ? "View Two-Column Trace" : "Edit / Paste Code"}
             </button>
             <button
               type="button"
@@ -418,91 +435,146 @@ export default function ExecutionSimulator({
             >
               {simLoading ? "Simulating..." : "Run / Re-Simulate"}
             </button>
-            {totalSteps > 0 && (
-              <StatusBadge
-                status={isPlaying ? "FOLLOWUP_TRACE" : isCompleted ? "CONFIRMED" : "COUNTERFACTUAL"}
-                labelOverride={isPlaying ? "RUNNING" : isCompleted ? "COMPLETED" : "READY"}
-              />
-            )}
           </div>
         </div>
 
-        {/* Optional Program Input (stdin) Bar */}
-        <div className="stdin-bar" style={{ marginBottom: "0.9rem" }}>
-          <label
-            htmlFor="sim-stdin-input"
-            style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--text-secondary)" }}
-          >
-            Program Input (stdin) — Optional:
-          </label>
-          <input
-            id="sim-stdin-input"
-            type="text"
-            className="input-field"
-            style={{ flex: 1, minWidth: "220px" }}
-            value={stdinInput}
-            onChange={(e) => onStdinInputChange?.(e.target.value)}
-            placeholder="Optional input values (e.g., 5 7 for scanf / cin / input)"
+        {(editMode || totalSteps === 0) ? (
+          <CodeEditor
+            language={language}
+            onLanguageChange={onLanguageChange}
+            sourceCode={sourceCode}
+            onChange={onSourceCodeChange}
+            evidence={evidence}
+            issues={issues}
           />
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={simLoading || !sourceCode?.trim()}
-            onClick={() => onRunSimulation?.()}
-          >
-            Run With Input
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={!stdinInput || simLoading}
-            onClick={() => {
-              onStdinInputChange?.("");
-              if (sourceCode?.trim()) {
-                onRunSimulation?.("");
-              }
-            }}
-          >
-            Clear Input
-          </button>
-        </div>
-
-        {totalSteps > 0 && (
+        ) : (
           <>
-            <div className="kpi-grid" style={{ marginBottom: "0.9rem" }}>
-              <div className="kpi-card">
-                <div className="kpi-label">SIMULATION STEP</div>
-                <div className="kpi-value">
-                  {stepIndex + 1} / {totalSteps}
+            <div className="sim-two-col">
+              {/* Left Column: Code */}
+              <div className="sim-pane" aria-label="Code pane">
+                <div className="sim-pane-header">
+                  <span>Code</span>
+                  {activeStep?.line_number && (
+                    <span style={{ fontSize: "0.78rem", color: "var(--accent-green)" }}>
+                      Line {activeStep.line_number}
+                    </span>
+                  )}
+                </div>
+                <div className="sim-code-body">
+                  {codeLines.map((line, idx) => {
+                    const lineNo = idx + 1;
+                    const lineTokens = tokenLines[idx] || [];
+                    const isActive = activeStep?.line_number === lineNo;
+                    const isVisited = !isActive && visitedLines.has(lineNo);
+                    const rowCls = isActive
+                      ? "sim-code-line sim-code-line-active"
+                      : isVisited
+                        ? "sim-code-line sim-code-line-visited"
+                        : "sim-code-line";
+
+                    return (
+                      <div key={`sim-ln-${lineNo}`} className={rowCls}>
+                        <span className="diff-line-no">{lineNo}</span>
+                        <span>
+                          {lineTokens.length > 0
+                            ? lineTokens.map((tok, tIdx) => (
+                                <span key={tIdx} className={`tok-${tok.type}`}>
+                                  {tok.text}
+                                </span>
+                              ))
+                            : line || " "}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">ACTIVE LINE &amp; PHASE</div>
-                <div className="kpi-value" style={{ fontSize: "0.98rem" }}>
-                  Line {activeStep?.line_number} • {activeStep?.whats_happening || activeStep?.process_label}
+
+              {/* Right Column: Output + Function calls */}
+              <div className="sim-right-stack">
+                <div className="sim-pane" aria-label="Program Output pane">
+                  <div className="sim-pane-header">
+                    <span>Output</span>
+                    {simulation?.final_output && isCompleted && (
+                      <StatusBadge status="CONFIRMED" labelOverride="Exit 0" />
+                    )}
+                  </div>
+                  {needsInputNotice && (
+                    <div
+                      className="alert-box alert-amber"
+                      role="status"
+                      style={{ margin: "0.65rem 0.75rem 0", fontSize: "0.84rem" }}
+                    >
+                      Waiting for input ({promptText}). Enter values below and click{" "}
+                      <strong>Run With Input</strong>.
+                    </div>
+                  )}
+                  <pre className="sim-output-box" aria-live="polite">
+                    {activeStep?.stdout_snapshot || ""}
+                  </pre>
                 </div>
-              </div>
-              <div className="kpi-card">
-                <div className="kpi-label">EXECUTION PROGRESS</div>
-                <div className="kpi-value">{progressPct}%</div>
+
+                <div className="sim-pane" aria-label="Function calls pane">
+                  <div className="sim-pane-header">
+                    <span>Function calls</span>
+                    <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                      {callFrames.length} active frame(s)
+                    </span>
+                  </div>
+                  <div className="sim-calls-body">
+                    {callFrames.length === 0 ? (
+                      <span style={{ fontSize: "0.86rem", color: "var(--text-muted)" }}>
+                        No active function calls.
+                      </span>
+                    ) : (
+                      callFrames.map((frame, idx) => {
+                        const badge = frameStateBadge(frame.state);
+                        return (
+                          <div
+                            key={`${frame.depth}-${frame.label}-${idx}`}
+                            className={frameClassName(frame.state)}
+                            style={{ marginLeft: `${(frame.depth || 0) * 18}px` }}
+                          >
+                            <code>{frame.label}</code>
+                            {badge && <span className="call-frame-tag">{badge}</span>}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div
-              className="progress-track"
-              style={{ marginBottom: "0.9rem" }}
-              aria-label={`Execution progress ${progressPct}%`}
-            >
-              <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-            </div>
-
-            <div className="sim-controls" style={{ justifyContent: "space-between" }}>
-              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            {/* Action Bar */}
+            <div className="sim-action-bar">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-step-emerald"
+                  onClick={handlePrimaryNextOrRestart}
+                >
+                  {isCompleted ? "Start over" : "Next step"}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label="Previous step"
+                  title="Previous step"
+                  disabled={stepIndex === 0}
                   onClick={() => {
-                    setEditMode(false);
+                    setIsPlaying(false);
+                    setStepIndex((i) => Math.max(0, i - 1));
+                  }}
+                >
+                  ↶
+                </button>
+
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
                     if (!isPlaying && isCompleted) {
                       setStepIndex(0);
                     }
@@ -511,282 +583,126 @@ export default function ExecutionSimulator({
                 >
                   {isPlaying ? "⏸ Pause" : "▶ Play"}
                 </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setEditMode(false);
-                    setStepIndex((i) => Math.max(0, i - 1));
-                  }}
-                  disabled={stepIndex === 0}
-                >
-                  ◀ Prev
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setEditMode(false);
-                    setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
-                  }}
-                  disabled={isCompleted}
-                >
-                  Next Step →
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setIsPlaying(false);
-                    setStepIndex(0);
-                  }}
-                  disabled={stepIndex === 0 && !isPlaying}
-                >
-                  ↺ Restart
-                </button>
+
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+                  <label
+                    htmlFor="sim-speed-select"
+                    style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 600 }}
+                  >
+                    Speed:
+                  </label>
+                  <select
+                    id="sim-speed-select"
+                    className="input-field"
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                  >
+                    <option value={0.5}>0.5x</option>
+                    <option value={1}>1x</option>
+                    <option value={2}>2x</option>
+                  </select>
+                </div>
               </div>
 
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
-                <label
-                  htmlFor="sim-speed-select"
-                  style={{ fontSize: "0.84rem", color: "var(--text-secondary)", fontWeight: 600 }}
+              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+                {activeStep?.loop_state && (
+                  <span className="loop-tracker-pill">
+                    Iteration #{activeStep.loop_state.iteration} ·{" "}
+                    {activeStep.loop_state.status.replace("_", " ")}
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontWeight: 700,
+                    fontSize: "0.92rem",
+                    color: "var(--text-secondary)",
+                    fontFamily: "var(--font-mono)",
+                  }}
                 >
-                  Speed:
-                </label>
-                <select
-                  id="sim-speed-select"
-                  className="input-field"
-                  value={speed}
-                  onChange={(e) => setSpeed(Number(e.target.value))}
-                >
-                  <option value={0.5}>0.5x</option>
-                  <option value={1}>1x</option>
-                  <option value={2}>2x</option>
-                </select>
+                  Step {stepIndex + 1} of {totalSteps}
+                </span>
               </div>
             </div>
+
+            {/* Bottom Explanation Card */}
+            {activeStep && (
+              <div className="explanation-card" aria-live="polite">
+                <div className="explanation-title">Explanation</div>
+                <p className="explanation-text">
+                  {renderFormattedNote(activeStep.beginner_note || activeStep.explanation)}
+                </p>
+
+                {activeStep.whats_not_happening && (
+                  <div style={{ fontSize: "0.88rem", color: "var(--text-secondary)" }}>
+                    <strong>Not happening right now:</strong>{" "}
+                    {renderFormattedNote(activeStep.whats_not_happening)}
+                  </div>
+                )}
+
+                {activeStep.step_error && (
+                  <div className="alert-box alert-error" role="alert" style={{ marginTop: "0.25rem" }}>
+                    <strong>{activeStep.step_error.title}:</strong> {activeStep.step_error.message}
+                    <div style={{ marginTop: "0.25rem" }}>
+                      <strong>Fix hint:</strong> {activeStep.step_error.fix_hint}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </section>
 
-      {/* Editable Code Mode directly inside Simulator */}
-      {(editMode || totalSteps === 0) && (
-        <CodeEditor
-          language={language}
-          onLanguageChange={onLanguageChange}
-          sourceCode={sourceCode}
-          onChange={onSourceCodeChange}
-          evidence={evidence}
-          issues={issues}
+      {/* Secondary Input, Variable Watch, Structure Summary & Collapsible Timeline */}
+      <div className="stdin-bar">
+        <label
+          htmlFor="sim-stdin-input"
+          style={{ fontSize: "0.86rem", fontWeight: 700, color: "var(--text-secondary)" }}
+        >
+          Program Input (stdin) — Optional:
+        </label>
+        <input
+          id="sim-stdin-input"
+          type="text"
+          className="input-field"
+          style={{ flex: 1, minWidth: "220px" }}
+          value={stdinInput}
+          onChange={(e) => onStdinInputChange?.(e.target.value)}
+          placeholder="Optional input values (e.g., 5 7 for scanf / cin / input)"
         />
-      )}
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={simLoading || !sourceCode?.trim()}
+          onClick={() => onRunSimulation?.()}
+        >
+          Run With Input
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!stdinInput || simLoading}
+          onClick={() => {
+            onStdinInputChange?.("");
+            if (sourceCode?.trim()) {
+              onRunSimulation?.("");
+            }
+          }}
+        >
+          Clear Input
+        </button>
+      </div>
 
-      {/* Middle Card — Execution Flow Timeline (Gantt-Style Block Chart) */}
-      {totalSteps > 0 && (
-        <section className="panel" aria-labelledby="gantt-timeline-heading">
-          <div className="panel-header">
-            <div>
-              <h2 id="gantt-timeline-heading" className="panel-title">
-                Execution Flow Timeline
-              </h2>
-              <p style={{ margin: "0.2rem 0 0", fontSize: "0.86rem", color: "var(--text-secondary)" }}>
-                Visual representation of step-by-step execution flow (click any step to inspect)
-              </p>
-            </div>
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-              {activeStep?.loop_state && (
-                <span className="loop-tracker-pill">
-                  Iteration #{activeStep.loop_state.iteration} · {activeStep.loop_state.status.replace("_", " ")}
-                </span>
-              )}
-              <StatusBadge
-                status={isCompleted ? "CONFIRMED" : "COUNTERFACTUAL"}
-                labelOverride={isCompleted ? "Simulation completed" : `Step ${stepIndex + 1} active`}
-              />
-            </div>
-          </div>
-
-          <div className="gantt-scroll">
-            <div className="gantt-track" role="list" aria-label="Step-by-step execution blocks">
-              {steps.map((step, idx) => {
-                const palette = COLOR_HEX_MAP[step.color_token] || COLOR_HEX_MAP.blue;
-                const isActive = idx === stepIndex;
-                const isFuture = idx > stepIndex;
-                return (
-                  <button
-                    key={step.step_number}
-                    type="button"
-                    role="listitem"
-                    className={`gantt-block ${isActive ? "gantt-block-active" : ""} ${
-                      isFuture ? "gantt-block-future" : ""
-                    }`}
-                    style={{ background: palette.bg, color: palette.text }}
-                    onClick={() => {
-                      setIsPlaying(false);
-                      setEditMode(false);
-                      setStepIndex(idx);
-                    }}
-                    title={`Step ${step.step_number} (Line ${step.line_number}): ${step.whats_happening || step.explanation}`}
-                  >
-                    <span>S{step.step_number}: {shortBlockTag(step)}</span>
-                    <span style={{ opacity: 0.85, fontSize: "0.68rem" }}>L{step.line_number}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {activeStep && (
-            <div
-              className="beginner-explainer"
-              style={{ marginTop: "0.9rem" }}
-              aria-live="polite"
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "0.5rem",
-                }}
-              >
-                <strong style={{ fontSize: "0.96rem", color: "#f8fafc" }}>
-                  Step {activeStep.step_number} (Line {activeStep.line_number}): {activeStep.whats_happening}
-                </strong>
-                {activeStep.condition_expression && (
-                  <StatusBadge
-                    status={activeStep.condition_result === "TRUE" ? "FOLLOWUP_TRACE" : "MISSES"}
-                    labelOverride={`Condition: ${activeStep.condition_expression} → ${activeStep.condition_result}`}
-                  />
-                )}
-              </div>
-
-              <div className="beginner-explainer-row">
-                <strong style={{ fontSize: "0.82rem", color: "#7dd3fc" }}>
-                  What happens on this line:
-                </strong>
-                <span>{activeStep.beginner_note || activeStep.explanation}</span>
-              </div>
-
-              <div className="beginner-explainer-row">
-                <strong style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>
-                  Not happening / skipped right now:
-                </strong>
-                <span style={{ color: "var(--text-secondary)" }}>
-                  {activeStep.whats_not_happening}
-                </span>
-              </div>
-
-              {activeStep.step_error && (
-                <div className="alert-box alert-error" role="alert" style={{ marginTop: "0.25rem" }}>
-                  <strong>{activeStep.step_error.title}:</strong> {activeStep.step_error.message}
-                  <div style={{ marginTop: "0.25rem", color: "#fde68a" }}>
-                    <strong>Fix hint:</strong> {activeStep.step_error.fix_hint}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Bottom Split View — Synchronized Code Spotlight + State & Output Console */}
       {totalSteps > 0 && !editMode && (
-        <div className="grid-2">
-          <section className="diff-panel" aria-label="Synchronized code spotlight">
-            <div className="diff-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Synchronized Code Spotlight</span>
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
-                onClick={() => {
-                  setIsPlaying(false);
-                  setEditMode(true);
-                }}
-              >
-                Edit Code
-              </button>
-            </div>
-            {codeLines.map((line, idx) => {
-              const lineNo = idx + 1;
-              const lineTokens = tokenLines[idx] || [];
-              const isActive = activeStep?.line_number === lineNo;
-              const isVisited = !isActive && visitedLines.has(lineNo);
-              const lineCls = isActive
-                ? `sim-line-active-${activeStep.color_token}`
-                : isVisited
-                  ? "sim-line-visited"
-                  : "";
-              return (
-                <div key={`spot-ln-${lineNo}`} className={`diff-line ${lineCls}`}>
-                  <span className="diff-line-no">{lineNo}</span>
-                  <span>
-                    {lineTokens.length > 0
-                      ? lineTokens.map((tok, tIdx) => (
-                          <span key={tIdx} className={`tok-${tok.type}`}>
-                            {tok.text}
-                          </span>
-                        ))
-                      : line || " "}
-                    {isActive && activeTag && (
-                      <span
-                        className="gutter-flow-tag"
-                        style={{
-                          background: (COLOR_HEX_MAP[activeStep.color_token] || COLOR_HEX_MAP.blue).bg,
-                          color: (COLOR_HEX_MAP[activeStep.color_token] || COLOR_HEX_MAP.blue).text,
-                        }}
-                      >
-                        {activeTag}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-          </section>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+        <>
+          <div className="grid-2">
             <div className="evidence-item">
               <div
                 style={{
-                  fontSize: "0.86rem",
+                  fontSize: "0.88rem",
                   fontWeight: 700,
                   color: "var(--text-secondary)",
-                  marginBottom: "0.4rem",
-                }}
-              >
-                Program Output (stdout)
-              </div>
-              {needsInputNotice && (
-                <div
-                  className="alert-box alert-amber"
-                  role="status"
-                  style={{ marginBottom: "0.55rem", fontSize: "0.84rem" }}
-                >
-                  This program waits for input ({promptText}). Enter values like <code>5 7</code> in{" "}
-                  <strong>Program Input (stdin)</strong> above and click <strong>Run With Input</strong>{" "}
-                  to compute the exact output.
-                </div>
-              )}
-              <pre className="stdout-terminal" aria-live="polite">
-                {activeStep?.stdout_snapshot || "(no output yet at this step)"}
-              </pre>
-              <div style={{ marginTop: "0.4rem", fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                Final output: <code>{JSON.stringify(simulation.final_output)}</code>
-              </div>
-            </div>
-
-            <div className="evidence-item">
-              <div
-                style={{
-                  fontSize: "0.86rem",
-                  fontWeight: 700,
-                  color: "var(--text-secondary)",
-                  marginBottom: "0.4rem",
+                  marginBottom: "0.45rem",
                 }}
               >
                 Live Variables &amp; Call Stack
@@ -810,7 +726,7 @@ export default function ExecutionSimulator({
 
               {varEntries.length === 0 ? (
                 <span style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                  No local variables declared yet.
+                  No local variables declared in this frame yet.
                 </span>
               ) : (
                 <table className="data-table">
@@ -841,13 +757,47 @@ export default function ExecutionSimulator({
               )}
             </div>
 
-            {activeStep?.linked_list_nodes?.length > 0 && (
-              <AnimatedLinkedListSvg nodes={activeStep.linked_list_nodes} />
-            )}
-
-            <CodeStructureSummary report={simulation.code_structure_report} />
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+              {activeStep?.linked_list_nodes?.length > 0 && (
+                <AnimatedLinkedListSvg nodes={activeStep.linked_list_nodes} />
+              )}
+              <CodeStructureSummary report={simulation.code_structure_report} />
+            </div>
           </div>
-        </div>
+
+          <details className="gantt-details">
+            <summary>Step Timeline ({totalSteps} steps)</summary>
+            <div className="gantt-scroll" style={{ marginTop: "0.85rem" }}>
+              <div className="gantt-track" role="list" aria-label="Step-by-step execution blocks">
+                {steps.map((step, idx) => {
+                  const palette = COLOR_HEX_MAP[step.color_token] || COLOR_HEX_MAP.blue;
+                  const isActive = idx === stepIndex;
+                  const isFuture = idx > stepIndex;
+                  return (
+                    <button
+                      key={step.step_number}
+                      type="button"
+                      role="listitem"
+                      className={`gantt-block ${isActive ? "gantt-block-active" : ""} ${
+                        isFuture ? "gantt-block-future" : ""
+                      }`}
+                      style={{ background: palette.bg, color: palette.text }}
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setEditMode(false);
+                        setStepIndex(idx);
+                      }}
+                      title={`Step ${step.step_number} (Line ${step.line_number}): ${step.whats_happening || step.explanation}`}
+                    >
+                      <span>S{step.step_number}: {shortBlockTag(step)}</span>
+                      <span style={{ opacity: 0.85, fontSize: "0.68rem" }}>L{step.line_number}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </details>
+        </>
       )}
     </div>
   );

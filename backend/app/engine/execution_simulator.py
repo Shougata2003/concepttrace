@@ -6,6 +6,7 @@ from app.analyzers.multilang_analyzer import analyze_source_code, extract_multil
 
 MAX_SIMULATION_STEPS: Final[int] = 250
 MAX_SIM_CALL_DEPTH: Final[int] = 25
+MAX_RECURSION_TRACE_DEPTH: Final[int] = 12
 
 _PROCESS_META: Final[dict[str, tuple[str, str]]] = {
     "PREPROCESSOR": ("Library / Import", "purple"),
@@ -961,6 +962,92 @@ def _finalize_next_lines(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return steps
 
 
+def _derive_default_call_frames(
+    call_stack: list[str],
+    loop_state: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Build indented call_frames metadata for non-recursive / standard execution traces."""
+    meaningful = [f for f in call_stack if f not in {"<module>", "<program>"}]
+    frames: list[dict[str, Any]] = []
+    if meaningful:
+        for i, label in enumerate(meaningful):
+            is_last = i == len(meaningful) - 1 and loop_state is None
+            frames.append(
+                {
+                    "depth": i,
+                    "label": label,
+                    "state": "active" if is_last else "waiting",
+                }
+            )
+    else:
+        frames.append(
+            {
+                "depth": 0,
+                "label": call_stack[0] if call_stack else "main()",
+                "state": "waiting" if loop_state is not None else "active",
+            }
+        )
+
+    if loop_state is not None:
+        it_num = loop_state.get("iteration", 1)
+        cond = loop_state.get("condition", "loop")
+        frames.append(
+            {
+                "depth": len(frames),
+                "label": f"loop iter {it_num}: {cond}",
+                "state": "active",
+            }
+        )
+    return frames
+
+
+def _parse_func_params(header_line: str, language: str) -> list[str]:
+    """Extract parameter names from a C/C++/Java/JS/TS/Rust/Go function header."""
+    m = re.search(r"\(([^)]*)\)", header_line)
+    if not m:
+        return []
+    raw_params = m.group(1).strip()
+    if not raw_params or raw_params == "void":
+        return []
+    names: list[str] = []
+    for part in _split_top_level_args(raw_params):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        if language == "rust" and ":" in cleaned:
+            lhs = cleaned.split(":", 1)[0].strip()
+            ident = re.findall(r"[A-Za-z_]\w*", lhs)
+            if ident:
+                names.append(ident[-1])
+        elif language == "typescript" and ":" in cleaned:
+            lhs = cleaned.split(":", 1)[0].strip()
+            ident = re.findall(r"[A-Za-z_]\w*", lhs)
+            if ident:
+                names.append(ident[-1])
+        elif language == "go":
+            tokens = re.findall(r"[A-Za-z_]\w*", cleaned)
+            if tokens:
+                names.append(tokens[0])
+        else:
+            # C, C++, Java, JS: identifier before optional default `= ...`
+            lhs = cleaned.split("=", 1)[0].strip()
+            tokens = re.findall(r"[A-Za-z_]\w*", lhs)
+            if tokens:
+                names.append(tokens[-1])
+    return names
+
+
+def _eval_condition_display(cond_expr: str, env: dict[str, Any]) -> str:
+    """Substitute known scalar variable values into a condition string for readable notes."""
+    def _rep(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name in env and isinstance(env[name], (int, float, bool)):
+            return str(env[name]).lower() if isinstance(env[name], bool) else str(env[name])
+        return name
+
+    return re.sub(r"\b([A-Za-z_]\w*)\b", _rep, cond_expr)
+
+
 class _PythonAstSimulator:
     """Bounded, side-effect-free Python AST execution tracer with beginner explanations."""
 
@@ -971,6 +1058,7 @@ class _PythonAstSimulator:
         self.next_obj_id = 1
         self.globals: dict[str, Any] = {}
         self.call_stack: list[str] = ["<module>"]
+        self.call_frame_stack: list[dict[str, Any]] = []
         self.active_fn_names: list[str] = []
         self.stdin_lines: list[str] = stdin_input.splitlines() if stdin_input else []
         self.stdin_idx = 0
@@ -1028,6 +1116,31 @@ class _PythonAstSimulator:
         nodes.append({"id": "null", "value": "None", "pointers": null_pointers})
         return nodes
 
+    def _snapshot_call_frames(self, loop_state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        if not self.call_frame_stack:
+            return _derive_default_call_frames(self.call_stack, loop_state=loop_state)
+        frames: list[dict[str, Any]] = []
+        last_idx = len(self.call_frame_stack) - 1
+        for i, fr in enumerate(self.call_frame_stack):
+            frames.append(
+                {
+                    "depth": i,
+                    "label": fr["label"],
+                    "state": "waiting" if (i < last_idx or loop_state is not None) else fr["state"],
+                }
+            )
+        if loop_state is not None:
+            it_num = loop_state.get("iteration", 1)
+            cond = loop_state.get("condition", "loop")
+            frames.append(
+                {
+                    "depth": len(frames),
+                    "label": f"loop iter {it_num}: {cond}",
+                    "state": "active",
+                }
+            )
+        return frames
+
     def _emit(
         self,
         line_number: int,
@@ -1047,6 +1160,7 @@ class _PythonAstSimulator:
         condition_expression: str | None = None,
         condition_result: str | None = None,
         color_override: str | None = None,
+        call_frames: list[dict[str, Any]] | None = None,
     ) -> None:
         if len(self.steps) >= MAX_SIMULATION_STEPS:
             self.truncated = True
@@ -1078,6 +1192,11 @@ class _PythonAstSimulator:
                 "step_error": step_error,
                 "variables": self._snapshot_variables(env),
                 "call_stack": list(self.call_stack),
+                "call_frames": (
+                    [dict(f) for f in call_frames]
+                    if call_frames is not None
+                    else self._snapshot_call_frames(loop_state=loop_state)
+                ),
                 "linked_list_nodes": self._build_linked_list_nodes(env),
                 "stdout_snapshot": "".join(self.stdout_chunks),
             }
@@ -1397,9 +1516,29 @@ class _PythonAstSimulator:
                 changed_params.append(pname)
 
         is_recursive = func_node.name in self.active_fn_names
+        if is_recursive and self.active_fn_names.count(func_node.name) >= MAX_RECURSION_TRACE_DEPTH:
+            raise _SimStaticError(
+                "Recursion Depth Cap Reached",
+                f"Recursive calls to `{func_node.name}()` exceeded maximum trace depth of {MAX_RECURSION_TRACE_DEPTH}.",
+                "Verify your base/halting condition reduces the argument toward termination.",
+                line=call_line,
+            )
+
         frame_label = f"{func_node.name}({', '.join(bound_pairs)})"
+        compact_args = ", ".join(_format_value(args[i]) for i, p in enumerate(param_names) if p != "self" and i < len(args))
+        compact_call = f"{func_node.name}({compact_args})"
         self.call_stack.append(frame_label)
         self.active_fn_names.append(func_node.name)
+        if emit_call:
+            self.call_frame_stack.append(
+                {
+                    "name": func_node.name,
+                    "param_names": [p for p in param_names if p != "self"],
+                    "call_expr": compact_call,
+                    "label": compact_call,
+                    "state": "active",
+                }
+            )
 
         if emit_call:
             phase = "RECURSIVE_CALL" if is_recursive else "FUNCTION_CALL"
@@ -1412,8 +1551,8 @@ class _PythonAstSimulator:
                 flow_phase=phase,
                 flow_badge=badge,
                 jump_summary=f"Line {call_line} -> Entering {frame_label} at Line {func_node.lineno}",
-                whats_happening=f"Calling {func_node.name}()",
-                beginner_note=f"Jumped into `{frame_label}` with its own local variable scope.",
+                whats_happening=f"Calling `{compact_call}`",
+                beginner_note=f"Entered `{compact_call}` with its own local variable scope.",
                 whats_not_happening="Caller waits paused on the call stack until this function returns.",
                 changed_variables=changed_params,
             )
@@ -1432,13 +1571,15 @@ class _PythonAstSimulator:
                     flow_phase="RETURN",
                     flow_badge="RET",
                     jump_summary=f"Completed {func_node.name} at Line {end_ln} -> Returning None",
-                    whats_happening=f"Finishing {func_node.name}()",
+                    whats_happening=f"Finishing `{func_node.name}()`",
                     beginner_note=f"`{func_node.name}` reached the end of its body and returned `None`.",
                     whats_not_happening="No explicit return value was produced.",
                 )
         except _ReturnSignal as sig:
             ret_val = sig.value
         finally:
+            if emit_call and self.call_frame_stack:
+                self.call_frame_stack.pop()
             self.active_fn_names.pop()
             self.call_stack.pop()
         return ret_val
@@ -1583,6 +1724,9 @@ class _PythonAstSimulator:
         if isinstance(stmt, ast.If):
             cond = bool(self._eval_expr(stmt.test, env))
             cond_src = ast.unparse(stmt.test)
+            cond_eval = _eval_condition_display(cond_src, env)
+            if cond:
+                env["__last_cond_eval"] = cond_eval
             next_ln = (
                 stmt.body[0].lineno
                 if cond and stmt.body
@@ -1593,11 +1737,11 @@ class _PythonAstSimulator:
             if cond and stmt.orelse:
                 else_start = stmt.orelse[0].lineno
                 else_end = stmt.orelse[-1].end_lineno or else_start
-                not_happening = f"The else/elif branch (L{else_start}–L{else_end}) is skipped because `{cond_src}` is True."
+                not_happening = f"The `else` branch (L{else_start}–L{else_end}) is skipped because `{cond_eval}` is `true`."
             elif not cond and stmt.body:
                 body_start = stmt.body[0].lineno
                 body_end = stmt.body[-1].end_lineno or body_start
-                not_happening = f"The if-body (L{body_start}–L{body_end}) is skipped because `{cond_src}` is False."
+                not_happening = f"The `if` body (L{body_start}–L{body_end}) is skipped because `{cond_eval}` is `false`."
             else:
                 not_happening = "Only one branch of a conditional can execute per check."
 
@@ -1612,7 +1756,7 @@ class _PythonAstSimulator:
                 condition_result="TRUE" if cond else "FALSE",
                 jump_summary=f"Condition `{cond_src}` is {'True' if cond else 'False'} -> Jumping to Line {next_ln}",
                 whats_happening=f"Checking if `{cond_src}`",
-                beginner_note=f"Condition `{cond_src}` is `{cond}`, so execution enters the {'if' if cond else 'else/next'} path.",
+                beginner_note=f"`{cond_eval}` is `{'true' if cond else 'false'}`, so execution enters the `{'if' if cond else 'else'}` branch.",
                 whats_not_happening=not_happening,
             )
             branch = stmt.body if cond else stmt.orelse
@@ -1762,17 +1906,156 @@ class _PythonAstSimulator:
             return
 
         if isinstance(stmt, ast.Return):
+            # Support step-by-step expansion + unwinding when returning `left op recursive_call(...)`.
+            if (
+                stmt.value is not None
+                and isinstance(stmt.value, ast.BinOp)
+                and self.call_frame_stack
+            ):
+                op_sym_map = {
+                    ast.Add: "+",
+                    ast.Sub: "-",
+                    ast.Mult: "*",
+                    ast.Div: "/",
+                    ast.FloorDiv: "//",
+                    ast.Mod: "%",
+                }
+                op_sym = op_sym_map.get(type(stmt.value.op))
+                right_call = stmt.value.right if isinstance(stmt.value.right, ast.Call) and isinstance(stmt.value.right.func, ast.Name) and stmt.value.right.func.id in self.active_fn_names else None
+                left_call = stmt.value.left if isinstance(stmt.value.left, ast.Call) and isinstance(stmt.value.left.func, ast.Name) and stmt.value.left.func.id in self.active_fn_names else None
+                if op_sym and (right_call or left_call):
+                    active_frame = self.call_frame_stack[-1]
+                    curr_call = active_frame["call_expr"]
+                    ret_expr_src = ast.unparse(stmt.value)
+                    cond_eval = env.get("__last_cond_eval")
+
+                    if right_call is not None:
+                        scalar_val = self._eval_expr(stmt.value.left, env)
+                        sub_fn_name = right_call.func.id
+                        sub_args = [self._eval_expr(a, env) for a in right_call.args]
+                        sub_call_str = f"{sub_fn_name}({', '.join(_format_value(a) for a in sub_args)})"
+                        active_frame["label"] = f"{curr_call} = {_format_value(scalar_val)} {op_sym} {sub_call_str}"
+                        active_frame["state"] = "active"
+                        note = (
+                            f"`{cond_eval}` is `true`. To return `{ret_expr_src}`, `{curr_call}` first needs the result of `{sub_call_str}`, so it calls itself."
+                            if cond_eval
+                            else f"To return `{ret_expr_src}`, `{curr_call}` first needs the result of `{sub_call_str}`, so it calls itself."
+                        )
+                        self._emit(
+                            stmt.lineno,
+                            "FUNCTION_CALL",
+                            f"Expanding `{active_frame['label']}`.",
+                            env,
+                            flow_phase="RECURSIVE_CALL",
+                            flow_badge="RECUR",
+                            jump_summary=f"Expanding {active_frame['label']}",
+                            whats_happening=f"Expanding `{curr_call}`",
+                            beginner_note=note,
+                            whats_not_happening=f"`{curr_call}` cannot finish adding until `{sub_call_str}` returns.",
+                        )
+                        target_fn = env.get(sub_fn_name, self.globals.get(sub_fn_name))
+                        assert isinstance(target_fn, _SimFunction)
+                        child_val = self._call_ast_function(
+                            target_fn.node,
+                            sub_args,
+                            target_fn.closure_env,
+                            call_line=stmt.lineno,
+                            emit_call=True,
+                        )
+                        total_val = self._apply_binop(stmt.value.op, scalar_val, child_val, line=stmt.lineno)
+                        active_frame["label"] = f"{curr_call} = {_format_value(scalar_val)} {op_sym} {_format_value(child_val)} = {_format_value(total_val)}"
+                        active_frame["state"] = "returning"
+                        self._emit(
+                            stmt.lineno,
+                            "RETURN",
+                            f"Unwinding `{active_frame['label']}`.",
+                            env,
+                            flow_phase="RETURN",
+                            flow_badge="RET",
+                            jump_summary=f"`{curr_call}` returns {_format_value(total_val)}",
+                            whats_happening=f"Returning `{_format_value(total_val)}` from `{curr_call}`",
+                            beginner_note=f"`{curr_call}` gets `{_format_value(child_val)}` back, and returns `{_format_value(scalar_val)} {op_sym} {_format_value(child_val)}`, which is `{_format_value(total_val)}`.",
+                            whats_not_happening=f"`{sub_call_str}` has finished and is removed from the active call stack.",
+                        )
+                        raise _ReturnSignal(total_val)
+
+                    if left_call is not None:
+                        sub_fn_name = left_call.func.id
+                        sub_args = [self._eval_expr(a, env) for a in left_call.args]
+                        sub_call_str = f"{sub_fn_name}({', '.join(_format_value(a) for a in sub_args)})"
+                        scalar_val = self._eval_expr(stmt.value.right, env)
+                        active_frame["label"] = f"{curr_call} = {sub_call_str} {op_sym} {_format_value(scalar_val)}"
+                        active_frame["state"] = "active"
+                        self._emit(
+                            stmt.lineno,
+                            "FUNCTION_CALL",
+                            f"Expanding `{active_frame['label']}`.",
+                            env,
+                            flow_phase="RECURSIVE_CALL",
+                            flow_badge="RECUR",
+                            jump_summary=f"Expanding {active_frame['label']}",
+                            whats_happening=f"Expanding `{curr_call}`",
+                            beginner_note=f"To return `{ret_expr_src}`, `{curr_call}` first evaluates `{sub_call_str}`.",
+                            whats_not_happening=f"`{curr_call}` pauses until `{sub_call_str}` returns.",
+                        )
+                        target_fn = env.get(sub_fn_name, self.globals.get(sub_fn_name))
+                        assert isinstance(target_fn, _SimFunction)
+                        child_val = self._call_ast_function(
+                            target_fn.node,
+                            sub_args,
+                            target_fn.closure_env,
+                            call_line=stmt.lineno,
+                            emit_call=True,
+                        )
+                        total_val = self._apply_binop(stmt.value.op, child_val, scalar_val, line=stmt.lineno)
+                        active_frame["label"] = f"{curr_call} = {_format_value(child_val)} {op_sym} {_format_value(scalar_val)} = {_format_value(total_val)}"
+                        active_frame["state"] = "returning"
+                        self._emit(
+                            stmt.lineno,
+                            "RETURN",
+                            f"Unwinding `{active_frame['label']}`.",
+                            env,
+                            flow_phase="RETURN",
+                            flow_badge="RET",
+                            jump_summary=f"`{curr_call}` returns {_format_value(total_val)}",
+                            whats_happening=f"Returning `{_format_value(total_val)}` from `{curr_call}`",
+                            beginner_note=f"`{curr_call}` gets `{_format_value(child_val)}` back, and returns `{_format_value(child_val)} {op_sym} {_format_value(scalar_val)}`, which is `{_format_value(total_val)}`.",
+                            whats_not_happening=f"`{sub_call_str}` has finished and is removed from the active call stack.",
+                        )
+                        raise _ReturnSignal(total_val)
+
             val = self._eval_expr(stmt.value, env) if stmt.value is not None else None
+            val_repr = _format_value(val)
+            is_base_halting = False
+            b_note = f"Function returns `{val_repr}` and exits back to the caller."
+            if self.call_frame_stack:
+                active_frame = self.call_frame_stack[-1]
+                curr_call = active_frame["call_expr"]
+                is_recursive_depth = self.active_fn_names.count(active_frame["name"]) >= 2
+                if is_recursive_depth and active_frame["param_names"]:
+                    p0 = active_frame["param_names"][0]
+                    p0_val = _format_value(env.get(p0))
+                    active_frame["label"] = f"{curr_call} = {val_repr}"
+                    active_frame["state"] = "base_case"
+                    is_base_halting = True
+                    b_note = (
+                        f"Now `{p0}` is `{p0_val}`, so the function does not call itself again. "
+                        f"It just returns `{val_repr}`. This is the halting condition."
+                    )
+                else:
+                    active_frame["label"] = f"{curr_call} = {val_repr}"
+                    active_frame["state"] = "returning"
+
             self._emit(
                 stmt.lineno,
                 "RETURN",
-                f"Returned `{_format_value(val)}`.",
+                f"Returned `{val_repr}`.",
                 env,
                 flow_phase="RETURN",
                 flow_badge="RET",
-                jump_summary=f"Returning {_format_value(val)} from Line {stmt.lineno}",
-                whats_happening=f"Returning {_format_value(val)}",
-                beginner_note=f"Function returns `{_format_value(val)}` and exits back to the caller.",
+                jump_summary=f"Returning {val_repr} from Line {stmt.lineno}",
+                whats_happening="Base Case Reached" if is_base_halting else f"Returning `{val_repr}`",
+                beginner_note=b_note,
                 whats_not_happening="Any lines after `return` inside this function are skipped.",
             )
             raise _ReturnSignal(val)
@@ -1920,6 +2203,7 @@ def _simulate_multilang_cst(
         step_error: dict[str, Any] | None = None,
         condition_expression: str | None = None,
         condition_result: str | None = None,
+        call_frames: list[dict[str, Any]] | None = None,
     ) -> None:
         if len(steps) >= MAX_SIMULATION_STEPS:
             return
@@ -1948,6 +2232,11 @@ def _simulate_multilang_cst(
                 "step_error": step_error,
                 "variables": dict(variables),
                 "call_stack": list(call_stack),
+                "call_frames": (
+                    [dict(f) for f in call_frames]
+                    if call_frames is not None
+                    else _derive_default_call_frames(call_stack, loop_state=loop_state)
+                ),
                 "linked_list_nodes": [dict(n, pointers=list(n["pointers"])) for n in ll_nodes],
                 "stdout_snapshot": "".join(stdout_chunks),
             }
@@ -2131,68 +2420,7 @@ def _simulate_multilang_cst(
             whats_happening="Program Execution Complete",
             whats_not_happening="Tail node data was never printed because the loop stopped at `.next`.",
         )
-    elif structure_report["topic_classification"] == "Recursion" and main_fn is None:
-        if funcs:
-            add_step(
-                funcs[0]["start_line"],
-                "FUNCTION_DEF",
-                f"Defined `{funcs[0]['name']}` in {language}.",
-                {},
-                ["<program>"],
-                [],
-                flow_phase="INITIALIZE",
-                flow_badge="START",
-                jump_summary=f"Registered {funcs[0]['name']} at Line {funcs[0]['start_line']}",
-                whats_happening=f"Defining {funcs[0]['name']}()",
-                whats_not_happening=f"{funcs[0]['name']}() does not execute until called.",
-            )
-        cond_ln = structure_report["conditions"][0]["start_line"] if structure_report["conditions"] else min(func_line + 1, func_end)
-        cond_expr = structure_report["conditions"][0]["expression"] if structure_report["conditions"] else "n <= 1"
-        rec_ln = next((ln for ln in range(func_line + 1, func_end + 1) if func_name in lines[ln - 1]), func_end)
-        for n_val in (3, 2, 1):
-            stack = ["<program>"] + [f"{func_name}(n={k})" for k in range(3, n_val - 1, -1)]
-            add_step(
-                func_line,
-                "FUNCTION_CALL",
-                f"Entered `{func_name}(n={n_val})`.",
-                {"n": str(n_val)},
-                stack,
-                [],
-                flow_phase="RECURSIVE_CALL" if n_val < 3 else "FUNCTION_CALL",
-                flow_badge="RECUR" if n_val < 3 else "CALL",
-                jump_summary=f"Calling {func_name}(n={n_val}) at Line {func_line}",
-                whats_happening=f"{'Recursive Call' if n_val < 3 else 'Calling'} {func_name}(n={n_val})",
-                changed_variables=["n"],
-            )
-            is_base = n_val <= 1
-            add_step(
-                cond_ln,
-                "CONDITION_TRUE" if is_base else "CONDITION_FALSE",
-                f"Base-case check `{cond_expr}` is `{is_base}` for `n={n_val}`.",
-                {"n": str(n_val)},
-                stack,
-                [],
-                flow_phase="CONDITION_EVAL",
-                flow_badge="COND",
-                condition_expression=cond_expr,
-                condition_result="TRUE" if is_base else "FALSE",
-                jump_summary=f"Base case {'met' if is_base else 'not met'} -> {'Returning 1' if is_base else f'Recursing at Line {rec_ln}'}",
-                whats_happening=f"Checking Base Case `{cond_expr}`",
-                whats_not_happening="Recursive calls wait until the base case returns." if not is_base else "No deeper recursive calls are made.",
-            )
-        add_step(
-            func_end,
-            "RETURN",
-            f"Unwound recursive frames and returned `6` from `{func_name}(3)`.",
-            {"result": "6"},
-            ["<program>"],
-            [],
-            flow_phase="TERMINATE",
-            flow_badge="END",
-            jump_summary=f"Unwound call stack -> Returned 6 at Line {func_end}",
-            whats_happening="Program Execution Complete",
-        )
-    elif loops and main_fn is None:
+    elif loops and main_fn is None and structure_report["topic_classification"] != "Recursion":
         if funcs:
             add_step(
                 funcs[0]["start_line"],
@@ -2268,26 +2496,80 @@ def _simulate_multilang_cst(
             whats_happening="Program Execution Complete",
         )
     else:
-        # Complete beginner-friendly line-by-line sequential + bounded-loop CST tracer.
-        env: dict[str, Any] = {}
-        uninit_vars: set[str] = set()
-        awaiting_vars: set[str] = set()
+        # Complete beginner-friendly line-by-line sequential, bounded-loop, and recursive CST tracer.
+        user_funcs: dict[str, dict[str, Any]] = {}
+        for fn in funcs:
+            hdr = lines[fn["start_line"] - 1] if 1 <= fn["start_line"] <= len(lines) else ""
+            user_funcs[fn["name"]] = {
+                "name": fn["name"],
+                "params": _parse_func_params(hdr, language),
+                "start_line": fn["start_line"],
+                "end_line": fn["end_line"],
+            }
+
         stdin_tokens = stdin_input.split() if stdin_input else []
         stdin_cursor = 0
-        call_stack = ["<program>"]
+        call_stack: list[str] = ["<program>"]
+        cst_frames: list[dict[str, Any]] = []
+        active_fn_names: list[str] = []
         integer_div = language in {"c", "cpp", "java", "go", "rust"}
 
-        def snapshot_vars() -> dict[str, str]:
+        def snapshot_vars(
+            cur_env: dict[str, Any],
+            cur_uninit: set[str],
+            cur_await: set[str],
+        ) -> dict[str, str]:
             snap: dict[str, str] = {}
-            all_names = list(dict.fromkeys(list(env.keys()) + list(uninit_vars) + list(awaiting_vars)))
+            all_names = list(dict.fromkeys(list(cur_env.keys()) + list(cur_uninit) + list(cur_await)))
             for k in all_names:
-                if k in awaiting_vars:
+                if k in cur_await:
                     snap[k] = "awaiting_input"
-                elif k in uninit_vars:
+                elif k in cur_uninit:
                     snap[k] = "uninitialized"
                 else:
-                    snap[k] = str(env[k]) if isinstance(env[k], (int, float, bool)) else repr(env[k])
+                    snap[k] = str(cur_env[k]) if isinstance(cur_env[k], (int, float, bool)) else repr(cur_env[k])
             return snap
+
+        def snapshot_frames(
+            loop_state: dict[str, Any] | None = None,
+            waiting_label: str | None = None,
+        ) -> list[dict[str, Any]]:
+            if not cst_frames:
+                frames = _derive_default_call_frames(call_stack, loop_state=loop_state)
+            else:
+                frames = []
+                last_idx = len(cst_frames) - 1
+                for i, fr in enumerate(cst_frames):
+                    frames.append(
+                        {
+                            "depth": i,
+                            "label": fr["label"],
+                            "state": (
+                                "waiting"
+                                if (i < last_idx or loop_state is not None or waiting_label is not None)
+                                else fr["state"]
+                            ),
+                        }
+                    )
+                if loop_state is not None:
+                    it_num = loop_state.get("iteration", 1)
+                    cond = loop_state.get("condition", "loop")
+                    frames.append(
+                        {
+                            "depth": len(frames),
+                            "label": f"loop iter {it_num}: {cond}",
+                            "state": "active",
+                        }
+                    )
+            if waiting_label:
+                frames.append(
+                    {
+                        "depth": len(frames),
+                        "label": waiting_label,
+                        "state": "active",
+                    }
+                )
+            return frames
 
         # 1. Preprocessor / import directives
         header_re = re.compile(r"^\s*(?:#\s*(?:include|define|pragma)\b|import\b|using\b|package\b|use\b)")
@@ -2304,7 +2586,7 @@ def _simulate_multilang_cst(
                     idx,
                     "PREPROCESSOR",
                     f"Loaded `{stripped}`.",
-                    snapshot_vars(),
+                    {},
                     call_stack,
                     [],
                     flow_phase="INITIALIZE",
@@ -2313,51 +2595,30 @@ def _simulate_multilang_cst(
                     whats_happening=f"Including Library ({lib_name})",
                     beginner_note=lib_desc,
                     whats_not_happening="Only loads library declarations — nothing prints or executes yet.",
+                    call_frames=[{"depth": 0, "label": f"include <{lib_name}>", "state": "active"}],
                 )
 
-        # Helper functions defined before main
+        # Helper functions defined in file (not executed until called)
         for fn in funcs:
-            if entry_fn and fn["start_line"] == entry_fn["start_line"] and fn["name"] == "main":
+            if main_fn and fn["start_line"] == main_fn["start_line"]:
                 continue
-            if entry_fn and fn["start_line"] == entry_fn["start_line"]:
+            if entry_fn and not main_fn and fn["start_line"] == entry_fn["start_line"]:
                 continue
             add_step(
                 fn["start_line"],
                 "FUNCTION_DEF",
                 f"Defined function `{fn['name']}()`.",
-                snapshot_vars(),
+                {},
                 call_stack,
                 [],
                 flow_phase="INITIALIZE",
                 flow_badge="START",
                 jump_summary=f"Registered `{fn['name']}()` at Line {fn['start_line']}",
-                whats_happening=f"Defining Function {fn['name']}()",
-                beginner_note=f"Registers `{fn['name']}()` in memory for later calls.",
+                whats_happening=f"Defining Function `{fn['name']}()`",
+                beginner_note=f"Registers `{fn['name']}()` in memory so it can be called later.",
                 whats_not_happening=f"`{fn['name']}()` is defined here and does NOT execute until called.",
+                call_frames=[{"depth": 0, "label": f"define {fn['name']}()", "state": "active"}],
             )
-
-        # 2. Enter main / entry function or top-level script
-        if entry_fn is not None:
-            call_stack = ["<program>", f"{func_name}()"]
-            add_step(
-                func_line,
-                "FUNCTION_CALL",
-                f"Entered `{func_name}()` execution frame.",
-                snapshot_vars(),
-                call_stack,
-                [],
-                flow_phase="FUNCTION_CALL",
-                flow_badge="CALL",
-                jump_summary=f"Starting `{func_name}()` at Line {func_line}",
-                whats_happening=f"Starting Program in {func_name}()",
-                beginner_note=f"Execution begins inside `{func_name}()`, setting up its local frame.",
-                whats_not_happening="No statements inside the body have executed yet.",
-            )
-            scan_start = func_line + 1
-            scan_end = func_end
-        else:
-            scan_start = 1
-            scan_end = len(lines)
 
         assign_re = re.compile(
             r"^\s*(?:const\s+|let(?:\s+mut)?\s+|var\s+|auto\s+|int\s+|long\s+|float\s+|double\s+|char\s*\*?\s*|bool\s+|string\s+|String\s+|size_t\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*(.+?)\s*;?\s*$"
@@ -2369,10 +2630,10 @@ def _simulate_multilang_cst(
         while_re = re.compile(r"^\s*while\s*\((.+)\)\s*\{?\s*$")
         ret_re = re.compile(r"^\s*return(?:\s+(.*?))?\s*;?\s*$")
 
-        def find_matching_brace(start_ln_idx: int) -> int:
+        def find_matching_brace(start_ln_idx: int, max_ln: int) -> int:
             depth = 0
             opened = False
-            for j in range(start_ln_idx, scan_end + 1):
+            for j in range(start_ln_idx, max_ln + 1):
                 txt = lines[j - 1]
                 for ch in txt:
                     if ch == "{":
@@ -2384,8 +2645,203 @@ def _simulate_multilang_cst(
                             return j
             return start_ln_idx
 
-        def exec_range(start_ln: int, end_ln: int) -> bool:
-            """Execute lines [start_ln..end_ln]. Return True if `return` occurred."""
+        def find_user_call(expr_text: str) -> tuple[str, str, int, int] | None:
+            """Locate a call `fn_name(args)` inside expr_text for any defined user_func."""
+            if not user_funcs:
+                return None
+            pattern = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+            for match in pattern.finditer(expr_text):
+                fname = match.group(1)
+                if fname not in user_funcs:
+                    continue
+                open_paren = match.end() - 1
+                depth = 0
+                quote: str | None = None
+                escaped = False
+                for pos in range(open_paren, len(expr_text)):
+                    ch = expr_text[pos]
+                    if escaped:
+                        escaped = False
+                        continue
+                    if ch == "\\" and quote is not None:
+                        escaped = True
+                        continue
+                    if ch in ('"', "'", "`"):
+                        if quote is None:
+                            quote = ch
+                        elif quote == ch:
+                            quote = None
+                        continue
+                    if quote is not None:
+                        continue
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                        if depth == 0:
+                            return fname, expr_text[open_paren + 1 : pos], match.start(), pos + 1
+            return None
+
+        def eval_with_user_calls(
+            expr_text: str,
+            ln: int,
+            cur_env: dict[str, Any],
+            cur_uninit: set[str],
+            cur_await: set[str],
+            *,
+            last_cond_eval: str | None = None,
+            is_return_stmt: bool = False,
+        ) -> tuple[Any, bool]:
+            """Evaluate expr_text, expanding/unwinding any calls to user-defined functions."""
+            ev = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
+            call_info = find_user_call(expr_text)
+            if call_info is None:
+                return ev.eval(expr_text), False
+
+            fname, raw_args, call_start, call_end = call_info
+            arg_exprs = _split_top_level_args(raw_args)
+            arg_vals = [eval_with_user_calls(a, ln, cur_env, cur_uninit, cur_await)[0] for a in arg_exprs]
+            sub_call_str = f"{fname}({', '.join(str(v) for v in arg_vals)})"
+
+            prefix = expr_text[:call_start].strip()
+            suffix = expr_text[call_end:].strip()
+
+            # Check binary expression on a recursive call (`k + sum(k - 1)` or `n * fact(n - 1)`)
+            bin_match = re.match(r"^(.*?)\s*([+\-*/%])\s*$", prefix) if prefix and not suffix else None
+            if bin_match and cst_frames:
+                left_expr = bin_match.group(1).strip()
+                op_sym = bin_match.group(2)
+                left_val = ev.eval(left_expr)
+                active_fr = cst_frames[-1]
+                curr_call = active_fr["call_expr"]
+                active_fr["label"] = f"{curr_call} = {left_val} {op_sym} {sub_call_str}"
+                active_fr["state"] = "active"
+                exp_note = (
+                    f"`{last_cond_eval}` is `true`. To return `{expr_text}`, `{curr_call}` first needs the result of `{sub_call_str}`, so it calls itself."
+                    if last_cond_eval
+                    else f"To return `{expr_text}`, `{curr_call}` first needs the result of `{sub_call_str}`, so it calls itself."
+                )
+                add_step(
+                    ln,
+                    "FUNCTION_CALL",
+                    f"Expanding `{active_fr['label']}`.",
+                    snapshot_vars(cur_env, cur_uninit, cur_await),
+                    call_stack,
+                    [],
+                    flow_phase="RECURSIVE_CALL",
+                    flow_badge="RECUR",
+                    jump_summary=f"Expanding `{active_fr['label']}`",
+                    whats_happening=f"Expanding `{curr_call}`",
+                    beginner_note=exp_note,
+                    whats_not_happening=f"`{curr_call}` waits until `{sub_call_str}` finishes and returns.",
+                    call_frames=snapshot_frames(),
+                )
+                child_val = exec_user_function(fname, arg_vals, call_line=ln)
+                combined_ev = _SafeExprEvaluator({"__lhs": left_val, "__rhs": child_val}, set(), set(), integer_div=integer_div)
+                total_val = combined_ev.eval(f"__lhs {op_sym} __rhs")
+
+                if is_return_stmt and cst_frames:
+                    active_fr["label"] = f"{curr_call} = {left_val} {op_sym} {child_val} = {total_val}"
+                    active_fr["state"] = "returning"
+                    add_step(
+                        ln,
+                        "RETURN",
+                        f"Unwinding `{active_fr['label']}`.",
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
+                        call_stack,
+                        [],
+                        flow_phase="RETURN",
+                        flow_badge="RET",
+                        jump_summary=f"`{curr_call}` returns `{total_val}`",
+                        whats_happening=f"Returning `{total_val}` from `{curr_call}`",
+                        beginner_note=f"`{curr_call}` gets `{child_val}` back, and returns `{left_val} {op_sym} {child_val}`, which is `{total_val}`.",
+                        whats_not_happening=f"`{sub_call_str}` has finished and is removed from the active call stack.",
+                        call_frames=snapshot_frames(),
+                    )
+                    return total_val, True
+                return total_val, False
+
+            # Direct standalone user call (`sum(3)`) or compound expression
+            ret_val = exec_user_function(fname, arg_vals, call_line=ln)
+            if not prefix and not suffix:
+                return ret_val, False
+            rebuilt = f"{prefix} {ret_val} {suffix}".strip()
+            return eval_with_user_calls(rebuilt, ln, cur_env, cur_uninit, cur_await, last_cond_eval=last_cond_eval, is_return_stmt=is_return_stmt)
+
+        def exec_user_function(target_name: str, arg_vals: list[Any], call_line: int) -> Any:
+            fn_info = user_funcs[target_name]
+            is_recursive = target_name in active_fn_names
+            if is_recursive and active_fn_names.count(target_name) >= MAX_RECURSION_TRACE_DEPTH:
+                raise _SimStaticError(
+                    "Recursion Depth Cap Reached",
+                    f"Recursive calls to `{target_name}()` exceeded maximum trace depth of {MAX_RECURSION_TRACE_DEPTH}.",
+                    "Ensure the recursive call approaches the base/halting condition.",
+                    line=call_line,
+                )
+
+            fn_env: dict[str, Any] = {}
+            fn_uninit: set[str] = set()
+            fn_await: set[str] = set()
+            for idx_p, pname in enumerate(fn_info["params"]):
+                if idx_p < len(arg_vals):
+                    fn_env[pname] = arg_vals[idx_p]
+
+            call_expr = f"{target_name}({', '.join(str(v) for v in arg_vals)})"
+            call_stack.append(call_expr)
+            active_fn_names.append(target_name)
+            cst_frames.append(
+                {
+                    "name": target_name,
+                    "param_names": list(fn_info["params"]),
+                    "call_expr": call_expr,
+                    "label": call_expr,
+                    "state": "active",
+                }
+            )
+            add_step(
+                fn_info["start_line"],
+                "FUNCTION_CALL",
+                f"Entered `{call_expr}` from line {call_line}.",
+                snapshot_vars(fn_env, fn_uninit, fn_await),
+                call_stack,
+                [],
+                flow_phase="RECURSIVE_CALL" if is_recursive else "FUNCTION_CALL",
+                flow_badge="RECUR" if is_recursive else "CALL",
+                jump_summary=f"Line {call_line} -> Entering `{call_expr}`",
+                whats_happening=f"Calling `{call_expr}`",
+                beginner_note=f"Entered `{call_expr}` with its own local parameter frame.",
+                whats_not_happening="Previous stack frames stay paused until this call returns.",
+                changed_variables=list(fn_info["params"]),
+                call_frames=snapshot_frames(),
+            )
+            ret_val: Any = None
+            try:
+                _, ret_val = exec_range(
+                    fn_info["start_line"] + 1,
+                    fn_info["end_line"],
+                    fn_env,
+                    fn_uninit,
+                    fn_await,
+                    target_name,
+                    fn_info["params"],
+                )
+            finally:
+                cst_frames.pop()
+                active_fn_names.pop()
+                call_stack.pop()
+            return ret_val
+
+        def exec_range(
+            start_ln: int,
+            end_ln: int,
+            cur_env: dict[str, Any],
+            cur_uninit: set[str],
+            cur_await: set[str],
+            cur_fn_name: str,
+            cur_params: list[str],
+            last_cond_eval: str | None = None,
+        ) -> tuple[bool, Any]:
+            """Execute lines [start_ln..end_ln]. Return (returned, value)."""
             nonlocal stdin_cursor, needs_input
             ln = start_ln
             while ln <= end_ln and len(steps) < MAX_SIMULATION_STEPS - 1:
@@ -2400,9 +2856,9 @@ def _simulate_multilang_cst(
                     ln += 1
                     continue
 
-                evaluator = _SafeExprEvaluator(env, uninit_vars, awaiting_vars, integer_div=integer_div)
+                evaluator = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
 
-                # A. Input statements: C scanf / C++ cin / Go fmt.Scan / Java Scanner
+                # A. Input statements: C scanf / C++ cin / Go fmt.Scan
                 scanf_m = re.search(r"\bscanf\s*\((.*)\)\s*;?\s*$", stripped)
                 if scanf_m:
                     sargs = _split_top_level_args(scanf_m.group(1))
@@ -2431,15 +2887,15 @@ def _simulate_multilang_cst(
                             parsed, parse_err = _parse_typed_stdin_token(tok, expected_type, var_name)
                             if parse_err is not None and step_err_dict is None:
                                 step_err_dict = parse_err.to_dict()
-                            env[var_name] = parsed
-                            uninit_vars.discard(var_name)
-                            awaiting_vars.discard(var_name)
-                            bound_desc.append(f"{var_name} = {parsed}")
+                            cur_env[var_name] = parsed
+                            cur_uninit.discard(var_name)
+                            cur_await.discard(var_name)
+                            bound_desc.append(f"`{var_name}` = `{parsed}`")
                         else:
                             needs_input = True
-                            uninit_vars.discard(var_name)
-                            awaiting_vars.add(var_name)
-                            env.pop(var_name, None)
+                            cur_uninit.discard(var_name)
+                            cur_await.add(var_name)
+                            cur_env.pop(var_name, None)
                             prompt_label = f"{var_name} ({expected_type})"
                             if prompt_label not in input_prompts:
                                 input_prompts.append(prompt_label)
@@ -2457,35 +2913,37 @@ def _simulate_multilang_cst(
                         add_step(
                             ln,
                             "INPUT_READ",
-                            f"Read stdin values: {', '.join(bound_desc)}.",
-                            snapshot_vars(),
+                            f"Read stdin values into {', '.join(changed)}.",
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="BODY_EXECUTE",
                             flow_badge="INPUT",
-                            jump_summary=f"Read {', '.join(bound_desc)} at Line {ln}",
-                            whats_happening=f"Reading Input Into {', '.join(changed)}",
-                            beginner_note=f"`scanf` parsed stdin and stored {', '.join(bound_desc)}.",
+                            jump_summary=f"Read {', '.join(changed)} at Line {ln}",
+                            whats_happening=f"Reading Input Into `{'`, `'.join(changed)}`",
+                            beginner_note=f"`scanf()` read stdin and stored {', '.join(bound_desc)}.",
                             whats_not_happening="Does not print anything to the output screen.",
                             changed_variables=changed,
                             step_error=step_err_dict,
+                            call_frames=snapshot_frames(),
                         )
                     else:
                         add_step(
                             ln,
                             "INPUT_READ",
                             f"Waiting for stdin values for {', '.join(changed)}.",
-                            snapshot_vars(),
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="BODY_EXECUTE",
                             flow_badge="INPUT",
                             jump_summary=f"Waiting for stdin ({', '.join(changed)}) at Line {ln}",
-                            whats_happening=f"Waiting for Input ({', '.join(changed)})",
-                            beginner_note=f"`scanf` pauses here for `{', '.join(changed)}`. Enter values in Program Input (stdin) to compute the exact result.",
+                            whats_happening=f"Waiting for Input (`{'`, `'.join(changed)}`)",
+                            beginner_note=f"`scanf()` pauses here for `{'`, `'.join(changed)}`. Enter values in Program Input (stdin) to compute the exact result.",
                             whats_not_happening="Variables stay awaiting input — they are NOT concatenated or filled with garbage.",
                             changed_variables=changed,
                             step_error=step_err_dict,
+                            call_frames=snapshot_frames(waiting_label=f"waiting for scanf ({', '.join(changed)})"),
                         )
                     ln += 1
                     continue
@@ -2502,21 +2960,21 @@ def _simulate_multilang_cst(
                             tok = stdin_tokens[stdin_cursor]
                             stdin_cursor += 1
                             parsed = int(tok) if re.fullmatch(r"-?\d+", tok) else (float(tok) if re.fullmatch(r"-?\d+\.\d+", tok) else tok)
-                            env[var_name] = parsed
-                            uninit_vars.discard(var_name)
-                            awaiting_vars.discard(var_name)
-                            bound_desc.append(f"{var_name} = {parsed}")
+                            cur_env[var_name] = parsed
+                            cur_uninit.discard(var_name)
+                            cur_await.discard(var_name)
+                            bound_desc.append(f"`{var_name}` = `{parsed}`")
                         else:
                             needs_input = True
-                            uninit_vars.discard(var_name)
-                            awaiting_vars.add(var_name)
+                            cur_uninit.discard(var_name)
+                            cur_await.add(var_name)
                             if var_name not in input_prompts:
                                 input_prompts.append(var_name)
                     add_step(
                         ln,
                         "INPUT_READ",
-                        f"Read {', '.join(bound_desc)}" if bound_desc else f"Waiting for input for {', '.join(var_tokens)}.",
-                        snapshot_vars(),
+                        f"Read stdin into {', '.join(var_tokens)}." if bound_desc else f"Waiting for input for {', '.join(var_tokens)}.",
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="BODY_EXECUTE",
@@ -2526,6 +2984,7 @@ def _simulate_multilang_cst(
                         beginner_note=f"Bound {', '.join(bound_desc)} from stdin." if bound_desc else "Program waits for values in Program Input (stdin).",
                         whats_not_happening="Does not output anything yet." if bound_desc else "Dependent expressions wait for valid input.",
                         changed_variables=var_tokens,
+                        call_frames=snapshot_frames(waiting_label=None if bound_desc else f"waiting for input ({', '.join(var_tokens)})"),
                     )
                     ln += 1
                     continue
@@ -2538,7 +2997,7 @@ def _simulate_multilang_cst(
                         ln,
                         "STEP_ERROR",
                         err.message,
-                        snapshot_vars(),
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="BODY_EXECUTE",
@@ -2548,6 +3007,7 @@ def _simulate_multilang_cst(
                         beginner_note=err.message,
                         whats_not_happening="Output could not be formatted cleanly.",
                         step_error=err.to_dict(),
+                        call_frames=snapshot_frames(),
                     )
                     ln += 1
                     continue
@@ -2560,13 +3020,20 @@ def _simulate_multilang_cst(
                         note = f"Printed `{preview}`, substituting a placeholder because `{needed}` still needs input."
                         not_happ = f"Exact computed result is withheld until `{needed}` is provided in stdin."
                     else:
-                        note = f"Evaluated arguments and wrote `{preview}` to stdout."
+                        printf_m = re.search(r"\bprintf\s*\((.*)\)\s*;?\s*$", stripped)
+                        pargs = _split_top_level_args(printf_m.group(1)) if printf_m else []
+                        if len(pargs) == 2 and re.fullmatch(r"[A-Za-z_]\w*", pargs[1].strip()):
+                            vname = pargs[1].strip()
+                            vval = cur_env.get(vname, preview)
+                            note = f"`{vname}` is `{vval}`, and `printf()` prints it."
+                        else:
+                            note = f"Evaluated arguments and wrote `{preview}` to stdout."
                         not_happ = "Does not modify variables in memory."
                     add_step(
                         ln,
                         "CONSOLE_OUTPUT",
                         f"Printed `{preview}` to stdout.",
-                        snapshot_vars(),
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="BODY_EXECUTE",
@@ -2575,62 +3042,97 @@ def _simulate_multilang_cst(
                         whats_happening="Printing to Console (stdout)",
                         beginner_note=note,
                         whats_not_happening=not_happ,
+                        call_frames=snapshot_frames(),
                     )
                     ln += 1
                     continue
 
-                # C. Return statement
+                # C. Return statement (supports recursive expansion + unwinding + halting condition)
                 ret_match = ret_re.match(stripped)
                 if ret_match:
                     ret_expr = (ret_match.group(1) or "").strip()
-                    ret_val = evaluator.eval(ret_expr) if ret_expr else None
+                    if ret_expr:
+                        ret_val, already_emitted = eval_with_user_calls(
+                            ret_expr,
+                            ln,
+                            cur_env,
+                            cur_uninit,
+                            cur_await,
+                            last_cond_eval=last_cond_eval,
+                            is_return_stmt=True,
+                        )
+                        if already_emitted:
+                            return True, ret_val
+                    else:
+                        ret_val = None
+
                     ret_str = "void" if ret_val is None else (ret_val.placeholder_text() if isinstance(ret_val, _MissingValue) else str(ret_val))
+                    is_recursive_base = (
+                        cst_frames
+                        and active_fn_names.count(cur_fn_name) >= 2
+                        and bool(cur_params)
+                    )
+                    if cst_frames:
+                        cst_frames[-1]["label"] = f"{cst_frames[-1]['call_expr']} = {ret_str}"
+                        cst_frames[-1]["state"] = "base_case" if is_recursive_base else "returning"
+                    if is_recursive_base:
+                        p0 = cur_params[0]
+                        p0_val = cur_env.get(p0)
+                        b_note = (
+                            f"Now `{p0}` is `{p0_val}`, so the function does not call itself again. "
+                            f"It just returns `{ret_str}`. This is the halting condition."
+                        )
+                    else:
+                        b_note = f"`return {ret_str}` ends `{cur_fn_name}()` with value `{ret_str}`."
                     add_step(
                         ln,
                         "RETURN",
-                        f"Returned `{ret_str}` from `{func_name}()`.",
-                        snapshot_vars(),
+                        f"Returned `{ret_str}` from `{cur_fn_name}()`.",
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="RETURN",
                         flow_badge="RET",
                         jump_summary=f"Returning `{ret_str}` at Line {ln}",
-                        whats_happening=f"Returning {ret_str}",
-                        beginner_note=f"`return {ret_str}` ends `{func_name}()` with exit status `{ret_str}`.",
+                        whats_happening="Base Case Reached" if is_recursive_base else f"Returning `{ret_str}`",
+                        beginner_note=b_note,
                         whats_not_happening="Nothing else inside this function runs after `return`.",
+                        call_frames=snapshot_frames(),
                     )
-                    return True
+                    return True, ret_val
 
                 # D. Bounded `for (init; cond; update)` loops
                 for_m = for_c_re.match(stripped)
                 if for_m:
-                    block_end = find_matching_brace(ln) if "{" in raw_line else min(ln + 1, end_ln)
+                    block_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
                     init_part, cond_part, upd_part = (for_m.group(1).strip(), for_m.group(2).strip(), for_m.group(3).strip())
                     if init_part:
                         decl_init = _DECL_STMT_RE.match(init_part + ";")
                         if decl_init:
                             for vname, vrhs in _parse_c_style_decl_items(decl_init.group(1)):
                                 if vrhs is not None:
-                                    env[vname] = evaluator.eval(vrhs)
-                                    uninit_vars.discard(vname)
+                                    cur_env[vname] = evaluator.eval(vrhs)
+                                    cur_uninit.discard(vname)
                                 else:
-                                    uninit_vars.add(vname)
+                                    cur_uninit.add(vname)
                         elif "=" in init_part:
                             vname, vrhs = init_part.split("=", 1)
-                            env[vname.strip()] = evaluator.eval(vrhs)
-                            uninit_vars.discard(vname.strip())
+                            cur_env[vname.strip()] = evaluator.eval(vrhs)
+                            cur_uninit.discard(vname.strip())
 
                     it_num = 0
                     while len(steps) < MAX_SIMULATION_STEPS - 2:
-                        ev_loop = _SafeExprEvaluator(env, uninit_vars, awaiting_vars, integer_div=integer_div)
+                        ev_loop = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
                         cond_res = bool(ev_loop.eval(cond_part)) if cond_part else True
+                        cond_eval = _eval_condition_display(cond_part or "true", cur_env)
                         if cond_res:
                             it_num += 1
+                        l_state = {"iteration": it_num, "condition": cond_part or "true", "status": "entering_body" if cond_res else "exiting"}
                         add_step(
                             ln,
                             "CONDITION_TRUE" if cond_res else "CONDITION_FALSE",
                             f"Loop condition `{cond_part or 'true'}` evaluated to `{cond_res}`.",
-                            snapshot_vars(),
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="CONDITION_EVAL",
@@ -2639,37 +3141,38 @@ def _simulate_multilang_cst(
                             condition_result="TRUE" if cond_res else "FALSE",
                             jump_summary=f"Iteration {it_num}: `{cond_part}` is True -> Body" if cond_res else f"Loop condition `{cond_part}` False -> Exit",
                             whats_happening=f"Checking For-Loop Condition `{cond_part}`",
-                            beginner_note=f"Iteration {it_num} runs because `{cond_part}` is True." if cond_res else f"`{cond_part}` is False, so the loop ends.",
+                            beginner_note=f"Iteration {it_num}: `{cond_eval}` is `true`, so the loop body runs." if cond_res else f"`{cond_eval}` is `false`, so the loop ends.",
                             whats_not_happening="Code after the loop waits until exit." if cond_res else "Loop body is skipped now.",
-                            loop_state={"iteration": it_num, "condition": cond_part or "true", "status": "entering_body" if cond_res else "exiting"},
+                            loop_state=l_state,
+                            call_frames=snapshot_frames(loop_state=l_state),
                         )
                         if not cond_res:
                             break
                         if block_end > ln:
-                            returned = exec_range(ln + 1, block_end - 1)
+                            returned, rval = exec_range(ln + 1, block_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
                             if returned:
-                                return True
-                        # Apply loop update (e.g., i++ or i += 1)
+                                return True, rval
                         if upd_part:
                             inc_m = inc_dec_re.match(upd_part + ";")
                             if inc_m:
                                 v = inc_m.group(1) or inc_m.group(4)
                                 op = inc_m.group(2) or inc_m.group(3)
-                                if v in env and isinstance(env[v], (int, float)):
-                                    env[v] = env[v] + 1 if op == "++" else env[v] - 1
+                                if v in cur_env and isinstance(cur_env[v], (int, float)):
+                                    cur_env[v] = cur_env[v] + 1 if op == "++" else cur_env[v] - 1
                             elif "=" in upd_part:
                                 aug_m = aug_re.match(upd_part + ";")
                                 if aug_m:
                                     v, op, rhs = aug_m.groups()
-                                    if v in env and isinstance(env[v], (int, float)):
+                                    if v in cur_env and isinstance(cur_env[v], (int, float)):
                                         rval = ev_loop.eval(rhs)
                                         if isinstance(rval, (int, float)):
-                                            env[v] = env[v] + rval if op == "+=" else env[v] - rval
+                                            cur_env[v] = cur_env[v] + rval if op == "+=" else cur_env[v] - rval
+                        back_state = {"iteration": it_num, "condition": cond_part or "true", "status": "looping_back"}
                         add_step(
                             block_end,
                             "LOOP_ITERATION",
                             f"Completed iteration {it_num}; updated `{upd_part}` and looping back to Line {ln}.",
-                            snapshot_vars(),
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="LOOP_BACK",
@@ -2678,7 +3181,8 @@ def _simulate_multilang_cst(
                             whats_happening=f"End of Iteration {it_num} — Looping Back",
                             beginner_note=f"Executed update `{upd_part}` and jumped back to check `{cond_part}`.",
                             whats_not_happening="Code after the loop has not started yet.",
-                            loop_state={"iteration": it_num, "condition": cond_part or "true", "status": "looping_back"},
+                            loop_state=back_state,
+                            call_frames=snapshot_frames(loop_state=back_state),
                         )
                     ln = block_end + 1
                     continue
@@ -2686,19 +3190,21 @@ def _simulate_multilang_cst(
                 # E. Bounded `while (cond)` loops
                 while_m = while_re.match(stripped)
                 if while_m:
-                    block_end = find_matching_brace(ln) if "{" in raw_line else min(ln + 1, end_ln)
+                    block_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
                     cond_part = while_m.group(1).strip()
                     it_num = 0
                     while len(steps) < MAX_SIMULATION_STEPS - 2:
-                        ev_loop = _SafeExprEvaluator(env, uninit_vars, awaiting_vars, integer_div=integer_div)
+                        ev_loop = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
                         cond_res = bool(ev_loop.eval(cond_part))
+                        cond_eval = _eval_condition_display(cond_part, cur_env)
                         if cond_res:
                             it_num += 1
+                        l_state = {"iteration": it_num, "condition": cond_part, "status": "entering_body" if cond_res else "exiting"}
                         add_step(
                             ln,
                             "CONDITION_TRUE" if cond_res else "CONDITION_FALSE",
                             f"While condition `{cond_part}` evaluated to `{cond_res}`.",
-                            snapshot_vars(),
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="CONDITION_EVAL",
@@ -2707,28 +3213,31 @@ def _simulate_multilang_cst(
                             condition_result="TRUE" if cond_res else "FALSE",
                             jump_summary=f"While `{cond_part}` True -> Body" if cond_res else f"While `{cond_part}` False -> Exit",
                             whats_happening=f"Checking While Condition `{cond_part}`",
-                            beginner_note=f"Iteration {it_num}: condition is True." if cond_res else f"`{cond_part}` is False; exiting loop.",
+                            beginner_note=f"Iteration {it_num}: `{cond_eval}` is `true`." if cond_res else f"`{cond_eval}` is `false`; exiting loop.",
                             whats_not_happening="Statements after the loop wait until exit." if cond_res else "Loop body is skipped.",
-                            loop_state={"iteration": it_num, "condition": cond_part, "status": "entering_body" if cond_res else "exiting"},
+                            loop_state=l_state,
+                            call_frames=snapshot_frames(loop_state=l_state),
                         )
                         if not cond_res:
                             break
                         if block_end > ln:
-                            returned = exec_range(ln + 1, block_end - 1)
+                            returned, rval = exec_range(ln + 1, block_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
                             if returned:
-                                return True
+                                return True, rval
+                        back_state = {"iteration": it_num, "condition": cond_part, "status": "looping_back"}
                         add_step(
                             block_end,
                             "LOOP_ITERATION",
                             f"End of while body; looping back to Line {ln}.",
-                            snapshot_vars(),
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="LOOP_BACK",
                             flow_badge="BACK",
                             jump_summary=f"Looping back to Line {ln}",
                             whats_happening=f"End of Iteration {it_num} — Looping Back",
-                            loop_state={"iteration": it_num, "condition": cond_part, "status": "looping_back"},
+                            loop_state=back_state,
+                            call_frames=snapshot_frames(loop_state=back_state),
                         )
                     ln = block_end + 1
                     continue
@@ -2738,32 +3247,32 @@ def _simulate_multilang_cst(
                 if if_m:
                     cond_expr = (if_m.group(1) or if_m.group(2) or "").strip()
                     cond_val = evaluator.eval(cond_expr)
+                    cond_eval = _eval_condition_display(cond_expr, cur_env)
                     taken = True if isinstance(cond_val, _MissingValue) else bool(cond_val)
-                    if_end = find_matching_brace(ln) if "{" in raw_line else min(ln + 1, end_ln)
-                    has_else = if_end + 1 <= end_ln and re.match(r"^\s*(?:\}\s*)?else\b", lines[if_end - 1 if lines[if_end - 1].strip().startswith("} else") else if_end])
+                    if_end = find_matching_brace(ln, end_ln) if "{" in raw_line else min(ln + 1, end_ln)
                     else_start = None
                     else_end = if_end
                     if if_end < end_ln and lines[if_end].strip().startswith("else"):
                         else_start = if_end + 1
-                        else_end = find_matching_brace(else_start) if "{" in lines[else_start - 1] else min(else_start + 1, end_ln)
+                        else_end = find_matching_brace(else_start, end_ln) if "{" in lines[else_start - 1] else min(else_start + 1, end_ln)
                     elif lines[if_end - 1].strip().startswith("} else"):
                         else_start = if_end
-                        else_end = find_matching_brace(else_start)
+                        else_end = find_matching_brace(else_start, end_ln)
 
                     if taken:
                         not_happ = (
-                            f"The `else` branch (L{else_start}–L{else_end}) is skipped because `{cond_expr}` is True."
+                            f"The `else` branch (L{else_start}–L{else_end}) is skipped because `{cond_eval}` is `true`."
                             if else_start
                             else "Execution enters the `if` body."
                         )
                     else:
-                        not_happ = f"The `if` body (L{ln + 1}–L{if_end}) is skipped because `{cond_expr}` is False."
+                        not_happ = f"The `if` body (L{ln + 1}–L{if_end}) is skipped because `{cond_eval}` is `false`."
 
                     add_step(
                         ln,
                         "CONDITION_TRUE" if taken else "CONDITION_FALSE",
                         f"Condition `{cond_expr}` evaluated to `{taken}`.",
-                        snapshot_vars(),
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="CONDITION_EVAL",
@@ -2772,19 +3281,22 @@ def _simulate_multilang_cst(
                         condition_result="TRUE" if taken else "FALSE",
                         jump_summary=f"Condition `{cond_expr}` is {'True' if taken else 'False'}",
                         whats_happening=f"Checking Condition `{cond_expr}`",
-                        beginner_note=f"`{cond_expr}` evaluated to `{taken}`.",
+                        beginner_note=f"`{cond_eval}` is `{'true' if taken else 'false'}`, so execution enters the `{'if' if taken else 'else'}` branch.",
                         whats_not_happening=not_happ,
+                        call_frames=snapshot_frames(),
                     )
                     if taken and if_end > ln:
-                        if exec_range(ln + 1, if_end - 1):
-                            return True
+                        returned, rval = exec_range(ln + 1, if_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
+                        if returned:
+                            return True, rval
                     elif not taken and else_start and else_end > else_start:
-                        if exec_range(else_start + 1, else_end - 1):
-                            return True
+                        returned, rval = exec_range(else_start + 1, else_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
+                        if returned:
+                            return True, rval
                     ln = (else_end if else_start else if_end) + 1
                     continue
 
-                # G. Declarations (`int a, b;` or `float x = 1.5;`)
+                # G. Declarations (`int a, b;` or `int result = sum(3);`)
                 decl_m = _DECL_STMT_RE.match(stripped)
                 if decl_m and "(" not in stripped.split("=", 1)[0]:
                     decl_items = _parse_c_style_decl_items(decl_m.group(1))
@@ -2795,31 +3307,32 @@ def _simulate_multilang_cst(
                         for vname, vrhs in decl_items:
                             changed_vars.append(vname)
                             if vrhs is None:
-                                uninit_vars.add(vname)
-                                env.pop(vname, None)
+                                cur_uninit.add(vname)
+                                cur_env.pop(vname, None)
                                 uninit_names.append(vname)
                             else:
-                                val = evaluator.eval(vrhs)
-                                env[vname] = val
-                                uninit_vars.discard(vname)
-                                awaiting_vars.discard(vname)
-                                init_descs.append(f"{vname} = {val}")
+                                val, _ = eval_with_user_calls(vrhs, ln, cur_env, cur_uninit, cur_await)
+                                cur_env[vname] = val
+                                cur_uninit.discard(vname)
+                                cur_await.discard(vname)
+                                init_descs.append(f"`{vname}` = `{val}`")
 
                         if init_descs and not uninit_names:
                             add_step(
                                 ln,
                                 "VARIABLE_ASSIGN",
                                 f"Declared and initialized {', '.join(init_descs)}.",
-                                snapshot_vars(),
+                                snapshot_vars(cur_env, cur_uninit, cur_await),
                                 call_stack,
                                 [],
                                 flow_phase="INITIALIZE",
                                 flow_badge="INIT",
-                                jump_summary=f"Initialized {', '.join(init_descs)} at Line {ln}",
-                                whats_happening=f"Initializing {', '.join(changed_vars)}",
-                                beginner_note=f"Allocated and stored {', '.join(init_descs)} in memory.",
+                                jump_summary=f"Initialized {', '.join(changed_vars)} at Line {ln}",
+                                whats_happening=f"Initializing `{'`, `'.join(changed_vars)}`",
+                                beginner_note=f"Stored {', '.join(init_descs)} in memory.",
                                 whats_not_happening="Does not print anything to the console.",
                                 changed_variables=changed_vars,
+                                call_frames=snapshot_frames(),
                             )
                         else:
                             joined = " and ".join(changed_vars) if len(changed_vars) <= 2 else ", ".join(changed_vars)
@@ -2827,7 +3340,7 @@ def _simulate_multilang_cst(
                                 ln,
                                 "DECLARE",
                                 f"Declared variable(s) `{', '.join(changed_vars)}` without initial values.",
-                                snapshot_vars(),
+                                snapshot_vars(cur_env, cur_uninit, cur_await),
                                 call_stack,
                                 [],
                                 flow_phase="INITIALIZE",
@@ -2837,6 +3350,7 @@ def _simulate_multilang_cst(
                                 beginner_note=f"Reserves memory slots for `{joined}`. Currently their values are uninitialized.",
                                 whats_not_happening="Does NOT assign starting values or print anything yet.",
                                 changed_variables=changed_vars,
+                                call_frames=snapshot_frames(),
                             )
                         ln += 1
                         continue
@@ -2846,20 +3360,21 @@ def _simulate_multilang_cst(
                 if inc_m:
                     v = inc_m.group(1) or inc_m.group(4)
                     op = inc_m.group(2) or inc_m.group(3)
-                    if v in env and isinstance(env[v], (int, float)):
-                        env[v] = env[v] + 1 if op == "++" else env[v] - 1
+                    if v in cur_env and isinstance(cur_env[v], (int, float)):
+                        cur_env[v] = cur_env[v] + 1 if op == "++" else cur_env[v] - 1
                     add_step(
                         ln,
                         "VARIABLE_ASSIGN",
                         f"Updated `{v}` ({op}).",
-                        snapshot_vars(),
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ASSIGN",
                         jump_summary=f"Updated {v} at Line {ln}",
-                        whats_happening=f"Updating {v}",
+                        whats_happening=f"Updating `{v}`",
                         changed_variables=[v],
+                        call_frames=snapshot_frames(),
                     )
                     ln += 1
                     continue
@@ -2867,28 +3382,29 @@ def _simulate_multilang_cst(
                 aug_m = aug_re.match(stripped)
                 if aug_m:
                     v, op, rhs = aug_m.groups()
-                    rval = evaluator.eval(rhs)
-                    if v in env and isinstance(env[v], (int, float)) and isinstance(rval, (int, float)):
+                    rval, _ = eval_with_user_calls(rhs, ln, cur_env, cur_uninit, cur_await)
+                    if v in cur_env and isinstance(cur_env[v], (int, float)) and isinstance(rval, (int, float)):
                         if op == "+=":
-                            env[v] += rval
+                            cur_env[v] += rval
                         elif op == "-=":
-                            env[v] -= rval
+                            cur_env[v] -= rval
                         elif op == "*=":
-                            env[v] *= rval
+                            cur_env[v] *= rval
                         elif op == "/=" and rval != 0:
-                            env[v] = int(env[v] / rval) if integer_div else env[v] / rval
+                            cur_env[v] = int(cur_env[v] / rval) if integer_div else cur_env[v] / rval
                     add_step(
                         ln,
                         "VARIABLE_ASSIGN",
                         f"Updated `{v}` via `{op}`.",
-                        snapshot_vars(),
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ASSIGN",
                         jump_summary=f"Updated {v} at Line {ln}",
-                        whats_happening=f"Updating {v}",
+                        whats_happening=f"Updating `{v}`",
                         changed_variables=[v],
+                        call_frames=snapshot_frames(),
                     )
                     ln += 1
                     continue
@@ -2898,13 +3414,13 @@ def _simulate_multilang_cst(
                     var_name = assign_m.group(1)
                     rhs_expr = assign_m.group(2)
                     try:
-                        val = evaluator.eval(rhs_expr)
+                        val, _ = eval_with_user_calls(rhs_expr, ln, cur_env, cur_uninit, cur_await)
                     except _SimStaticError as err:
                         add_step(
                             ln,
                             "STEP_ERROR",
                             err.message,
-                            snapshot_vars(),
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
                             flow_phase="BODY_EXECUTE",
@@ -2914,39 +3430,90 @@ def _simulate_multilang_cst(
                             beginner_note=err.message,
                             whats_not_happening="Assignment failed before storing a result.",
                             step_error=err.to_dict(),
+                            call_frames=snapshot_frames(),
                         )
                         ln += 1
                         continue
-                    env[var_name] = val
-                    uninit_vars.discard(var_name)
-                    awaiting_vars.discard(var_name)
+                    cur_env[var_name] = val
+                    cur_uninit.discard(var_name)
+                    cur_await.discard(var_name)
                     val_disp = val.placeholder_text() if isinstance(val, _MissingValue) else str(val)
                     add_step(
                         ln,
                         "VARIABLE_ASSIGN",
                         f"Assigned `{var_name} = {val_disp}`.",
-                        snapshot_vars(),
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
                         flow_phase="INITIALIZE" if len(steps) <= 2 else "BODY_EXECUTE",
                         flow_badge="ASSIGN",
                         jump_summary=f"Assigned {var_name} = {val_disp} at Line {ln}",
-                        whats_happening=f"Assigning {var_name} = {val_disp}",
+                        whats_happening=f"Assigning `{var_name}` = `{val_disp}`",
                         beginner_note=f"Evaluated `{rhs_expr}` and stored `{val_disp}` in `{var_name}`.",
                         whats_not_happening="Does not display output until a print call runs.",
                         changed_variables=[var_name],
+                        call_frames=snapshot_frames(),
                     )
                 ln += 1
-            return False
+            return False, None
 
-        exec_range(scan_start, scan_end)
+        # 2. Run main() / entry function or top-level statements
+        top_env: dict[str, Any] = {}
+        top_uninit: set[str] = set()
+        top_await: set[str] = set()
+        try:
+            if main_fn is not None:
+                exec_user_function("main", [], call_line=main_fn["start_line"])
+            elif entry_fn is not None and structure_report["topic_classification"] == "Recursion":
+                sample_args = [3] if entry_fn["name"] in user_funcs and user_funcs[entry_fn["name"]]["params"] else []
+                exec_user_function(entry_fn["name"], sample_args, call_line=entry_fn["start_line"])
+            elif entry_fn is not None:
+                call_stack = ["<program>", f"{func_name}()"]
+                cst_frames.append({"name": func_name, "param_names": user_funcs.get(func_name, {}).get("params", []), "call_expr": f"{func_name}()", "label": f"{func_name}()", "state": "active"})
+                add_step(
+                    func_line,
+                    "FUNCTION_CALL",
+                    f"Entered `{func_name}()` execution frame.",
+                    {},
+                    call_stack,
+                    [],
+                    flow_phase="FUNCTION_CALL",
+                    flow_badge="CALL",
+                    jump_summary=f"Starting `{func_name}()` at Line {func_line}",
+                    whats_happening=f"Starting Program in `{func_name}()`",
+                    beginner_note=f"Execution begins inside `{func_name}()`, setting up its local frame.",
+                    whats_not_happening="No statements inside the body have executed yet.",
+                    call_frames=snapshot_frames(),
+                )
+                exec_range(func_line + 1, func_end, top_env, top_uninit, top_await, func_name, user_funcs.get(func_name, {}).get("params", []))
+                cst_frames.clear()
+            else:
+                exec_range(1, len(lines), top_env, top_uninit, top_await, "main", [])
+        except _SimStaticError as err:
+            err_line = err.line or (steps[-1]["line_number"] if steps else 1)
+            add_step(
+                err_line,
+                "STEP_ERROR",
+                err.message,
+                snapshot_vars(top_env, top_uninit, top_await),
+                call_stack,
+                [],
+                flow_phase="TERMINATE",
+                flow_badge="ERR",
+                jump_summary=f"Stopped at Line {err_line} due to {err.title}",
+                whats_happening=err.title,
+                beginner_note=err.message,
+                whats_not_happening="Subsequent statements do not run after an error.",
+                step_error=err.to_dict(),
+                call_frames=snapshot_frames(),
+            )
 
-        if steps:
+        if steps and steps[-1]["flow_phase"] != "TERMINATE":
             add_step(
                 steps[-1]["line_number"],
                 "RETURN",
                 "Program execution completed cleanly.",
-                snapshot_vars(),
+                snapshot_vars(top_env, top_uninit, top_await),
                 ["<program>"],
                 [],
                 flow_phase="TERMINATE",
@@ -2954,11 +3521,12 @@ def _simulate_multilang_cst(
                 jump_summary="Program finished -> End of trace",
                 whats_happening="Program Execution Complete",
                 beginner_note=(
-                    "Trace reached the end, though exact input-dependent outputs wait on Program Input (stdin)."
+                    "Trace reached the end, though exact input-dependent outputs wait on Program Input (`stdin`)."
                     if needs_input
                     else "All statements executed cleanly and the program exited."
                 ),
                 whats_not_happening="No further statements remain to execute.",
+                call_frames=[{"depth": 0, "label": f"{func_name}() finished", "state": "returning"}],
             )
 
     _finalize_next_lines(steps)

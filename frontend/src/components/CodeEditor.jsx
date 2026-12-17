@@ -379,7 +379,7 @@ export default function CodeEditor({
         <div className="code-editor-footer">
           <span>Tab: indent (4 spaces) · Shift+Tab: outdent · Esc then Tab: exit editor</span>
           {issues.length > 0 && (
-            <span style={{ color: "#fca5a5", fontWeight: 600 }}>
+            <span style={{ color: "var(--accent-red)", fontWeight: 600 }}>
               {issues.length} diagnostic issue(s) underlined in red
             </span>
           )}
