@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import BenchmarkModal from "./components/BenchmarkModal.jsx";
+import ErrorBoundary from "./components/ErrorBoundary.jsx";
 import ExecutionSimulator from "./components/ExecutionSimulator.jsx";
 import StatusBadge from "./components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "./data/languagePresets.js";
@@ -26,7 +27,14 @@ const SESSION_STORAGE_KEY = "concepttrace_session";
 function loadStoredSession() {
   try {
     const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.user || typeof parsed.user !== "object") {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -675,19 +683,27 @@ export default function App() {
                   </div>
                 )}
 
-                <ExecutionSimulator
-                  sourceCode={sourceCode}
-                  language={language}
-                  stdinInput={stdinInput}
-                  onStdinInputChange={setStdinInput}
-                  onSourceCodeChange={handleSourceCodeChange}
-                  onLanguageChange={handleLanguageChange}
-                  onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
-                  simLoading={simLoading}
-                  simulation={simulation}
-                  issues={diagnostics?.whats_wrong || []}
-                  evidence={analysis?.evidence || []}
-                />
+                <ErrorBoundary
+                  componentName="Step Simulator"
+                  onReset={() => {
+                    setSimulation(null);
+                    setSimError(null);
+                  }}
+                >
+                  <ExecutionSimulator
+                    sourceCode={sourceCode}
+                    language={language}
+                    stdinInput={stdinInput}
+                    onStdinInputChange={setStdinInput}
+                    onSourceCodeChange={handleSourceCodeChange}
+                    onLanguageChange={handleLanguageChange}
+                    onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
+                    simLoading={simLoading}
+                    simulation={simulation}
+                    issues={diagnostics?.whats_wrong || []}
+                    evidence={analysis?.evidence || []}
+                  />
+                </ErrorBoundary>
               </div>
             )}
 

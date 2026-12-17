@@ -3,11 +3,43 @@ import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 import CodeEditor from "./CodeEditor.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 
-function shortBlockTag(step) {
-  if (step.timeline_tag) {
-    return step.timeline_tag;
+function formatJsxValue(val) {
+  if (val === undefined || val === null) {
+    return "";
   }
-  if (step.process_type === "PREPROCESSOR") {
+  if (typeof val === "object") {
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return String(val);
+    }
+  }
+  return String(val);
+}
+
+function renderFormattedNote(text) {
+  if (text === undefined || text === null || text === "") {
+    return null;
+  }
+  const safeText = formatJsxValue(text);
+  const parts = safeText.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code key={idx} className="inline-code-pill">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function shortBlockTag(step) {
+  if (step?.timeline_tag) {
+    return formatJsxValue(step.timeline_tag);
+  }
+  if (step?.process_type === "PREPROCESSOR") {
     return "Inc";
   }
   if (step.process_type === "DECLARE") {
@@ -178,20 +210,27 @@ function AnimatedLinkedListSvg({ nodes }) {
 export function CodeStructureSummary({ report }) {
   const [showAll, setShowAll] = useState(false);
 
-  if (!report) {
+  if (!report || typeof report !== "object") {
     return null;
   }
 
-  const inits = report.initializations || [];
-  const inputs = report.inputs || [];
-  const outputs = report.outputs || [];
-  const funcs = report.functions || [];
+  const inits = Array.isArray(report.initializations) ? report.initializations : [];
+  const inputs = Array.isArray(report.inputs) ? report.inputs : [];
+  const outputs = Array.isArray(report.outputs) ? report.outputs : [];
+  const funcs = Array.isArray(report.functions) ? report.functions : [];
+  const loops = Array.isArray(report.loops) ? report.loops : [];
+  const conditions = Array.isArray(report.conditions) ? report.conditions : [];
   const hasMoreItems =
-    inits.length > 5 || inputs.length + outputs.length > 5 || funcs.length > 5;
+    inits.length > 5 ||
+    inputs.length + outputs.length > 5 ||
+    funcs.length > 5 ||
+    loops.length + conditions.length > 5;
   const visibleInits = showAll ? inits : inits.slice(0, 5);
   const visibleInputs = showAll ? inputs : inputs.slice(0, 3);
   const visibleOutputs = showAll ? outputs : outputs.slice(0, 3);
   const visibleFuncs = showAll ? funcs : funcs.slice(0, 5);
+  const visibleLoops = showAll ? loops : loops.slice(0, 3);
+  const visibleConditions = showAll ? conditions : conditions.slice(0, 3);
 
   return (
     <div className="evidence-item" aria-label="Code Structure Report">
@@ -217,7 +256,10 @@ export function CodeStructureSummary({ report }) {
               {showAll ? "Show compact" : "Show all items"}
             </button>
           )}
-          <StatusBadge status="COUNTERFACTUAL" labelOverride={report.topic_classification} />
+          <StatusBadge
+            status="COUNTERFACTUAL"
+            labelOverride={formatJsxValue(report.topic_classification) || "Code Analysis"}
+          />
         </div>
       </div>
       <div
@@ -239,12 +281,15 @@ export function CodeStructureSummary({ report }) {
           <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
             Declarations / Inits ({inits.length})
           </div>
-          {visibleInits.map((init, i) => (
-            <div key={i}>
-              L{init.line}: {init.variables.join(", ")}
-              {init.status ? ` (${init.status})` : ""}
-            </div>
-          ))}
+          {visibleInits.map((init, i) => {
+            const vars = Array.isArray(init?.variables) ? init.variables.join(", ") : formatJsxValue(init?.variables);
+            return (
+              <div key={i}>
+                L{init?.line ?? "?"}: {vars}
+                {init?.status ? ` (${formatJsxValue(init.status)})` : ""}
+              </div>
+            );
+          })}
         </div>
 
         <div
@@ -260,11 +305,14 @@ export function CodeStructureSummary({ report }) {
           </div>
           {visibleInputs.map((inp, i) => (
             <div key={`in-${i}`}>
-              L{inp.line}: {inp.kind} ({(inp.variables || []).join(", ")})
+              L{inp?.line ?? "?"}: {formatJsxValue(inp?.kind)} (
+              {Array.isArray(inp?.variables) ? inp.variables.join(", ") : formatJsxValue(inp?.variables)})
             </div>
           ))}
           {visibleOutputs.map((out, i) => (
-            <div key={`out-${i}`}>L{out.line}: {out.kind}</div>
+            <div key={`out-${i}`}>
+              L{out?.line ?? "?"}: {formatJsxValue(out?.kind)}
+            </div>
           ))}
         </div>
 
@@ -281,7 +329,7 @@ export function CodeStructureSummary({ report }) {
           </div>
           {visibleFuncs.map((fn, i) => (
             <div key={i}>
-              {fn.name}() · L{fn.start_line}–L{fn.end_line}
+              {formatJsxValue(fn?.name)}() · L{fn?.start_line ?? "?"}–L{fn?.end_line ?? "?"}
             </div>
           ))}
         </div>
@@ -295,16 +343,16 @@ export function CodeStructureSummary({ report }) {
           }}
         >
           <div style={{ color: "var(--text-muted)", fontWeight: 700 }}>
-            Loops &amp; Branches ({(report.loops?.length || 0) + (report.conditions?.length || 0)})
+            Loops &amp; Branches ({loops.length + conditions.length})
           </div>
-          {(report.loops || []).slice(0, 2).map((lp, i) => (
+          {visibleLoops.map((lp, i) => (
             <div key={`lp-${i}`}>
-              {lp.loop_type} · L{lp.start_line}–L{lp.end_line}
+              {formatJsxValue(lp?.loop_type)} · L{lp?.start_line ?? "?"}–L{lp?.end_line ?? "?"}
             </div>
           ))}
-          {(report.conditions || []).slice(0, 2).map((c, i) => (
+          {visibleConditions.map((c, i) => (
             <div key={`c-${i}`}>
-              if ({c.expression}) · L{c.start_line}
+              if ({formatJsxValue(c?.expression)}) · L{c?.start_line ?? "?"}
             </div>
           ))}
         </div>
@@ -326,17 +374,19 @@ export default function ExecutionSimulator({
   issues = [],
   evidence = [],
 }) {
-  const steps = simulation?.steps || [];
+  const steps = Array.isArray(simulation?.steps) ? simulation.steps : [];
   const totalSteps = steps.length;
   const [editMode, setEditMode] = useState(totalSteps === 0);
   const [stepIndex, setStepIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
 
+  const safeStepIndex = totalSteps > 0 ? Math.min(Math.max(0, stepIndex), totalSteps - 1) : 0;
+
   useEffect(() => {
     setStepIndex(0);
     setIsPlaying(false);
-    if ((simulation?.steps?.length || 0) > 0) {
+    if ((Array.isArray(simulation?.steps) ? simulation.steps.length : 0) > 0) {
       setEditMode(false);
     }
   }, [simulation]);
@@ -345,7 +395,7 @@ export default function ExecutionSimulator({
     if (!isPlaying || totalSteps === 0) {
       return undefined;
     }
-    if (stepIndex >= totalSteps - 1) {
+    if (safeStepIndex >= totalSteps - 1) {
       setIsPlaying(false);
       return undefined;
     }
@@ -360,36 +410,46 @@ export default function ExecutionSimulator({
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, speed, stepIndex, totalSteps]);
+  }, [isPlaying, speed, safeStepIndex, totalSteps]);
 
-  const codeLines = useMemo(() => (sourceCode || "").split("\n"), [sourceCode]);
+  const codeLines = useMemo(() => String(sourceCode || "").split("\n"), [sourceCode]);
   const tokenLines = useMemo(
     () => tokenizeCodeLines(sourceCode, simulation?.language || language),
     [sourceCode, simulation?.language, language]
   );
 
-  const activeStep = steps[stepIndex] || null;
-  const prevStep = stepIndex > 0 ? steps[stepIndex - 1] : null;
+  const activeStep = totalSteps > 0 ? steps[safeStepIndex] || null : null;
+  const prevStep = safeStepIndex > 0 ? steps[safeStepIndex - 1] || null : null;
 
   const visitedLines = useMemo(() => {
     const visited = new Set();
-    for (let i = 0; i < stepIndex; i += 1) {
+    for (let i = 0; i < safeStepIndex; i += 1) {
       if (steps[i]?.line_number) {
         visited.add(steps[i].line_number);
       }
     }
     return visited;
-  }, [steps, stepIndex]);
+  }, [steps, safeStepIndex]);
 
-  const isCompleted = totalSteps > 0 && stepIndex >= totalSteps - 1;
-  const varEntries = Object.entries(activeStep?.variables || {});
-  const prevVars = prevStep?.variables || {};
-  const changedSet = new Set(activeStep?.changed_variables || []);
-  const callFrames = activeStep?.call_frames || [];
+  const isCompleted = totalSteps > 0 && safeStepIndex >= totalSteps - 1;
+  const activeVars =
+    activeStep?.variables && typeof activeStep.variables === "object" && !Array.isArray(activeStep.variables)
+      ? activeStep.variables
+      : {};
+  const prevVars =
+    prevStep?.variables && typeof prevStep.variables === "object" && !Array.isArray(prevStep.variables)
+      ? prevStep.variables
+      : {};
+  const varEntries = Object.entries(activeVars);
+  const changedSet = new Set(Array.isArray(activeStep?.changed_variables) ? activeStep.changed_variables : []);
+  const callFrames = Array.isArray(activeStep?.call_frames) ? activeStep.call_frames : [];
+  const callStackList = Array.isArray(activeStep?.call_stack) ? activeStep.call_stack : [];
+  const linkedListNodes = Array.isArray(activeStep?.linked_list_nodes) ? activeStep.linked_list_nodes : [];
 
   const needsInputNotice =
-    Boolean(simulation?.needs_input) && !(simulation?.stdin_used || "").trim();
-  const promptText = (simulation?.input_prompts || []).join(", ") || "program inputs";
+    Boolean(simulation?.needs_input) && !String(simulation?.stdin_used || "").trim();
+  const inputPromptsList = Array.isArray(simulation?.input_prompts) ? simulation.input_prompts : [];
+  const promptText = inputPromptsList.map((p) => formatJsxValue(p)).join(", ") || "program inputs";
 
   const handlePrimaryNextOrRestart = () => {
     setIsPlaying(false);
@@ -528,14 +588,14 @@ export default function ExecutionSimulator({
                       </span>
                     ) : (
                       callFrames.map((frame, idx) => {
-                        const badge = frameStateBadge(frame.state);
+                        const badge = frameStateBadge(frame?.state);
                         return (
                           <div
-                            key={`${frame.depth}-${frame.label}-${idx}`}
-                            className={frameClassName(frame.state)}
-                            style={{ marginLeft: `${(frame.depth || 0) * 18}px` }}
+                            key={`${frame?.depth ?? 0}-${formatJsxValue(frame?.label)}-${idx}`}
+                            className={frameClassName(frame?.state)}
+                            style={{ marginLeft: `${(Number(frame?.depth) || 0) * 18}px` }}
                           >
-                            <code>{frame.label}</code>
+                            <code>{formatJsxValue(frame?.label)}</code>
                             {badge && <span className="call-frame-tag">{badge}</span>}
                           </div>
                         );
@@ -562,7 +622,7 @@ export default function ExecutionSimulator({
                   className="btn"
                   aria-label="Previous step"
                   title="Previous step"
-                  disabled={stepIndex === 0}
+                  disabled={safeStepIndex === 0}
                   onClick={() => {
                     setIsPlaying(false);
                     setStepIndex((i) => Math.max(0, i - 1));
@@ -619,7 +679,7 @@ export default function ExecutionSimulator({
                     fontFamily: "var(--font-mono)",
                   }}
                 >
-                  Step {stepIndex + 1} of {totalSteps}
+                  Step {safeStepIndex + 1} of {totalSteps}
                 </span>
               </div>
             </div>
@@ -629,7 +689,7 @@ export default function ExecutionSimulator({
               <div className="explanation-card" aria-live="polite">
                 <div className="explanation-title">Explanation</div>
                 <p className="explanation-text">
-                  {renderFormattedNote(activeStep.beginner_note || activeStep.explanation)}
+                  {renderFormattedNote(activeStep.beginner_note || activeStep.explanation || "")}
                 </p>
 
                 {activeStep.whats_not_happening && (
@@ -639,12 +699,15 @@ export default function ExecutionSimulator({
                   </div>
                 )}
 
-                {activeStep.step_error && (
+                {activeStep.step_error && typeof activeStep.step_error === "object" && (
                   <div className="alert-box alert-error" role="alert" style={{ marginTop: "0.25rem" }}>
-                    <strong>{activeStep.step_error.title}:</strong> {activeStep.step_error.message}
-                    <div style={{ marginTop: "0.25rem" }}>
-                      <strong>Fix hint:</strong> {activeStep.step_error.fix_hint}
-                    </div>
+                    <strong>{formatJsxValue(activeStep.step_error.title || "Error")}:</strong>{" "}
+                    {formatJsxValue(activeStep.step_error.message)}
+                    {activeStep.step_error.fix_hint && (
+                      <div style={{ marginTop: "0.25rem" }}>
+                        <strong>Fix hint:</strong> {formatJsxValue(activeStep.step_error.fix_hint)}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -708,9 +771,9 @@ export default function ExecutionSimulator({
                 Live Variables &amp; Call Stack
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.55rem" }}>
-                {(activeStep?.call_stack || []).map((frame, i) => (
+                {callStackList.map((frame, i) => (
                   <code
-                    key={`${frame}-${i}`}
+                    key={`${formatJsxValue(frame)}-${i}`}
                     style={{
                       padding: "0.22rem 0.45rem",
                       borderRadius: "5px",
@@ -719,7 +782,7 @@ export default function ExecutionSimulator({
                       fontSize: "0.8rem",
                     }}
                   >
-                    {frame}
+                    {formatJsxValue(frame)}
                   </code>
                 ))}
               </div>
@@ -738,8 +801,10 @@ export default function ExecutionSimulator({
                   </thead>
                   <tbody>
                     {varEntries.map(([name, val]) => {
+                      const safeVal = formatJsxValue(val);
                       const changed =
-                        changedSet.has(name) || (prevStep !== null && prevVars[name] !== val);
+                        changedSet.has(name) ||
+                        (prevStep !== null && formatJsxValue(prevVars[name]) !== safeVal);
                       return (
                         <tr key={name} className={changed ? "var-changed" : undefined}>
                           <td>
@@ -747,7 +812,7 @@ export default function ExecutionSimulator({
                             {changed && <span className="updated-pill">UPDATED</span>}
                           </td>
                           <td>
-                            <code>{val}</code>
+                            <code>{safeVal}</code>
                           </td>
                         </tr>
                       );
@@ -758,10 +823,10 @@ export default function ExecutionSimulator({
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-              {activeStep?.linked_list_nodes?.length > 0 && (
-                <AnimatedLinkedListSvg nodes={activeStep.linked_list_nodes} />
+              {linkedListNodes.length > 0 && (
+                <AnimatedLinkedListSvg nodes={linkedListNodes} />
               )}
-              <CodeStructureSummary report={simulation.code_structure_report} />
+              <CodeStructureSummary report={simulation?.code_structure_report} />
             </div>
           </div>
 
@@ -793,18 +858,19 @@ export default function ExecutionSimulator({
             <div className="gantt-scroll" style={{ marginTop: "0.65rem" }}>
               <div className="gantt-track" role="list" aria-label="Step-by-step execution blocks">
                 {steps.map((step, idx) => {
-                  const tone = step.color_token || "blue";
-                  const isActive = idx === stepIndex;
-                  const isFuture = idx > stepIndex;
-                  const tagText = step.timeline_tag || shortBlockTag(step);
+                  const tone = formatJsxValue(step?.color_token || "blue");
+                  const isActive = idx === safeStepIndex;
+                  const isFuture = idx > safeStepIndex;
+                  const tagText = shortBlockTag(step);
+                  const changedList = Array.isArray(step?.changed_variables) ? step.changed_variables : [];
                   const detailText =
-                    step.timeline_detail ||
-                    (step.changed_variables?.length
-                      ? step.changed_variables.join(", ")
-                      : step.whats_happening || step.flow_badge || "");
+                    formatJsxValue(step?.timeline_detail) ||
+                    (changedList.length
+                      ? changedList.map((v) => formatJsxValue(v)).join(", ")
+                      : formatJsxValue(step?.whats_happening || step?.flow_badge || ""));
                   return (
                     <button
-                      key={step.step_number}
+                      key={step?.step_number ?? idx}
                       type="button"
                       role="listitem"
                       className={`gantt-block gantt-tone-${tone} ${
@@ -815,12 +881,12 @@ export default function ExecutionSimulator({
                         setEditMode(false);
                         setStepIndex(idx);
                       }}
-                      title={`Step ${step.step_number} (Line ${step.line_number}) — ${tagText}: ${
-                        step.whats_happening || step.explanation
-                      }`}
+                      title={`Step ${step?.step_number ?? idx + 1} (Line ${step?.line_number ?? "?"}) — ${tagText}: ${formatJsxValue(
+                        step?.whats_happening || step?.explanation
+                      )}`}
                     >
                       <span className="gantt-tile-meta">
-                        S{step.step_number} · L{step.line_number}
+                        S{step?.step_number ?? idx + 1} · L{step?.line_number ?? "?"}
                       </span>
                       <span className="gantt-tile-tag">{tagText}</span>
                       <span className="gantt-tile-detail">{detailText}</span>
@@ -833,15 +899,15 @@ export default function ExecutionSimulator({
             {activeStep && (
               <div className="gantt-flow-strip" aria-live="polite">
                 <strong>
-                  Step {activeStep.step_number} / {totalSteps}
+                  Step {activeStep.step_number ?? safeStepIndex + 1} / {totalSteps}
                 </strong>
                 <span>·</span>
                 <code>
-                  Line {activeStep.line_number}
+                  Line {activeStep.line_number ?? "?"}
                   {activeStep.next_line_number ? ` → Line ${activeStep.next_line_number}` : " → End"}
                 </code>
                 <span>·</span>
-                <span>{activeStep.jump_summary || activeStep.whats_happening}</span>
+                <span>{formatJsxValue(activeStep.jump_summary || activeStep.whats_happening)}</span>
               </div>
             )}
           </details>

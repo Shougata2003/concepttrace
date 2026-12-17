@@ -1,5 +1,6 @@
 import { useState } from "react";
 import CodeEditor from "../components/CodeEditor.jsx";
+import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import ExecutionSimulator, { CodeStructureSummary } from "../components/ExecutionSimulator.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
@@ -196,15 +197,15 @@ function DiagnosticReportPanel({
                     {issue.category}
                   </strong>
                   <StatusBadge
-                    status={issue.severity === "error" ? "FAIL" : "FOLLOWUP_REQUIRED"}
-                    labelOverride={issue.severity.toUpperCase()}
+                    status={issue?.severity === "error" ? "FAIL" : "FOLLOWUP_REQUIRED"}
+                    labelOverride={String(issue?.severity || "warning").toUpperCase()}
                   />
                 </div>
                 <p style={{ margin: "0.3rem 0 0.25rem", fontSize: "0.9rem", color: "var(--text-primary)" }}>
-                  {issue.message}
+                  {String(issue?.message ?? "")}
                 </p>
                 <p style={{ margin: 0, fontSize: "0.86rem", color: "var(--accent-amber)", fontWeight: 600 }}>
-                  <strong>Fix hint:</strong> {issue.fix_hint}
+                  <strong>Fix hint:</strong> {String(issue?.fix_hint ?? "")}
                 </p>
               </div>
             ))}
@@ -419,19 +420,21 @@ export default function Home({
       )}
 
       {simulation && (
-        <ExecutionSimulator
-          sourceCode={sourceCode}
-          language={language}
-          stdinInput={stdinInput}
-          onStdinInputChange={onStdinInputChange}
-          onSourceCodeChange={onSourceCodeChange}
-          onLanguageChange={onLanguageChange}
-          onRunSimulation={onRunSimulation}
-          simLoading={simLoading}
-          simulation={simulation}
-          issues={diagnostics?.whats_wrong || []}
-          evidence={analysis?.evidence || []}
-        />
+        <ErrorBoundary componentName="Inline Step Simulator">
+          <ExecutionSimulator
+            sourceCode={sourceCode}
+            language={language}
+            stdinInput={stdinInput}
+            onStdinInputChange={onStdinInputChange}
+            onSourceCodeChange={onSourceCodeChange}
+            onLanguageChange={onLanguageChange}
+            onRunSimulation={onRunSimulation}
+            simLoading={simLoading}
+            simulation={simulation}
+            issues={diagnostics?.whats_wrong || []}
+            evidence={analysis?.evidence || []}
+          />
+        </ErrorBoundary>
       )}
     </div>
   );
