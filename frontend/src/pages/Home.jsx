@@ -1,7 +1,104 @@
+import { useState } from "react";
 import CodeEditor from "../components/CodeEditor.jsx";
 import ExecutionSimulator, { CodeStructureSummary } from "../components/ExecutionSimulator.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
+
+function cleanPlainText(text) {
+  return typeof text === "string" ? text.replace(/\*\*/g, "") : text;
+}
+
+function ProgramOutputPanel({ diagnostics, simulationSummary }) {
+  const [copied, setCopied] = useState(false);
+
+  const hasIssues = diagnostics && !diagnostics.is_valid;
+  const hasOutput =
+    simulationSummary &&
+    simulationSummary.final_output !== undefined &&
+    simulationSummary.final_output !== null &&
+    simulationSummary.final_output !== "";
+
+  let bodyText = "Run Check & Analyze Code or Run & Visualize Process to view output.";
+  let textColor = "var(--text-muted)";
+  let badgeStatus = "COUNTERFACTUAL";
+  let badgeLabel = "Idle";
+
+  if (hasIssues) {
+    bodyText = "Fix syntax errors above to view output";
+    textColor = "#fca5a5";
+    badgeStatus = "FAIL";
+    badgeLabel = "Issues Found";
+  } else if (simulationSummary) {
+    badgeStatus = "CONFIRMED";
+    badgeLabel = "Exit 0 · Static Trace";
+    if (hasOutput) {
+      bodyText = simulationSummary.final_output;
+      textColor = "#86efac";
+    } else {
+      bodyText = "No console output produced";
+      textColor = "var(--text-secondary)";
+    }
+  }
+
+  const handleCopyOutput = async () => {
+    if (!hasOutput) {
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(simulationSummary.final_output);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Ignore clipboard failures in restricted environments.
+    }
+  };
+
+  return (
+    <div
+      className="evidence-item"
+      style={{ marginTop: "1rem" }}
+      aria-label="Program Output Console"
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "0.5rem",
+          marginBottom: "0.55rem",
+        }}
+      >
+        <strong style={{ fontSize: "0.95rem" }}>Program Output (stdout)</strong>
+        <div style={{ display: "flex", gap: "0.45rem", alignItems: "center" }}>
+          <StatusBadge status={badgeStatus} labelOverride={badgeLabel} />
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: "0.28rem 0.65rem", fontSize: "0.8rem" }}
+            disabled={!hasOutput || hasIssues}
+            onClick={handleCopyOutput}
+          >
+            {copied ? "Copied" : "Copy Output"}
+          </button>
+        </div>
+      </div>
+
+      <pre
+        className="stdout-terminal"
+        style={{ color: textColor, fontSize: "0.92rem", lineHeight: 1.65 }}
+        aria-live="polite"
+      >
+        {bodyText}
+      </pre>
+      {simulationSummary && !hasIssues && (
+        <div style={{ marginTop: "0.4rem", fontSize: "0.8rem", color: "var(--text-muted)" }}>
+          Static trace steps: {simulationSummary.total_steps ?? 0}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function DiagnosticReportPanel({
   diagnostics,
@@ -47,7 +144,7 @@ function DiagnosticReportPanel({
           </strong>
           {structure?.plain_english_summary && (
             <p style={{ margin: "0.25rem 0 0", fontSize: "0.9rem", color: "var(--text-secondary)" }}>
-              {structure.plain_english_summary}
+              {cleanPlainText(structure.plain_english_summary)}
             </p>
           )}
         </div>
@@ -156,6 +253,7 @@ export default function Home({
   onOpenSimulator,
   onStartProbe,
   simulation,
+  simulationSummary,
   simLoading,
   simError,
   onRunSimulation,
@@ -177,6 +275,7 @@ export default function Home({
           sourceCode={sourceCode}
           onChange={onSourceCodeChange}
           evidence={analysis?.evidence || []}
+          issues={diagnostics?.whats_wrong || []}
         />
 
         <section className="panel" aria-labelledby="ast-inspector-heading">
@@ -251,6 +350,11 @@ export default function Home({
             onStartProbe={onStartProbe}
             loading={loading}
           />
+
+          <ProgramOutputPanel
+            diagnostics={diagnostics}
+            simulationSummary={simulationSummary}
+          />
         </section>
       </div>
 
@@ -269,6 +373,8 @@ export default function Home({
           onRunSimulation={onRunSimulation}
           simLoading={simLoading}
           simulation={simulation}
+          issues={diagnostics?.whats_wrong || []}
+          evidence={analysis?.evidence || []}
         />
       )}
     </div>

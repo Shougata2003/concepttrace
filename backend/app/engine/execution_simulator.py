@@ -965,6 +965,258 @@ def _build_multilang_structure_report(
     }
 
 
+def _unescape_literal(raw: str) -> str:
+    """Decode common escape sequences in a quoted literal safely without eval."""
+    return (
+        raw.replace("\\n", "\n")
+        .replace("\\t", "\t")
+        .replace("\\r", "\r")
+        .replace('\\"', '"')
+        .replace("\\'", "'")
+        .replace("\\\\", "\\")
+    )
+
+
+def _split_top_level_args(arg_str: str) -> list[str]:
+    """Split comma-separated call arguments respecting quotes and nested parens."""
+    args: list[str] = []
+    current: list[str] = []
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for ch in arg_str:
+        if escaped:
+            current.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and quote is not None:
+            current.append(ch)
+            escaped = True
+            continue
+        if ch in ('"', "'", "`"):
+            if quote is None:
+                quote = ch
+            elif quote == ch:
+                quote = None
+            current.append(ch)
+            continue
+        if quote is None:
+            if ch in ("(", "[", "{"):
+                depth += 1
+            elif ch in (")", "]", "}"):
+                depth = max(0, depth - 1)
+            elif ch == "," and depth == 0:
+                piece = "".join(current).strip()
+                if piece:
+                    args.append(piece)
+                current = []
+                continue
+        current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _eval_simple_multilang_expr(expr: str, env: dict[str, Any]) -> Any:
+    """Safely evaluate basic literals, env variables, and + - * / expressions without eval."""
+    text = expr.strip().rstrip(";").strip()
+    if not text:
+        return ""
+    if (text.startswith('"') and text.endswith('"')) or (text.startswith("'") and text.endswith("'")):
+        return _unescape_literal(text[1:-1])
+    if text.startswith("`") and text.endswith("`"):
+        inner = text[1:-1]
+        return re.sub(
+            r"\$\{([A-Za-z_]\w*)\}",
+            lambda m: str(env.get(m.group(1), m.group(0))),
+            inner,
+        )
+    if text in {"true", "True"}:
+        return True
+    if text in {"false", "False"}:
+        return False
+    if text in {"null", "NULL", "nullptr", "nil", "None"}:
+        return None
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    if re.fullmatch(r"-?\d+\.\d+", text):
+        return float(text)
+    if text in env:
+        return env[text]
+
+    # Simple binary arithmetic or string concatenation (`a + b`, `x * 2`).
+    for op in ("+", "-", "*", "/", "%"):
+        parts = _split_binary_outside_quotes(text, op)
+        if parts is not None:
+            lhs = _eval_simple_multilang_expr(parts[0], env)
+            rhs = _eval_simple_multilang_expr(parts[1], env)
+            if op == "+":
+                if isinstance(lhs, str) or isinstance(rhs, str):
+                    return f"{'' if lhs is None else lhs}{'' if rhs is None else rhs}"
+                if isinstance(lhs, (int, float)) and isinstance(rhs, (int, float)):
+                    return lhs + rhs
+            elif isinstance(lhs, (int, float)) and isinstance(rhs, (int, float)):
+                if op == "-":
+                    return lhs - rhs
+                if op == "*":
+                    return lhs * rhs
+                if op == "/" and rhs != 0:
+                    return lhs // rhs if isinstance(lhs, int) and isinstance(rhs, int) else lhs / rhs
+                if op == "%" and rhs != 0:
+                    return lhs % rhs
+    return text
+
+
+def _split_binary_outside_quotes(text: str, op: str) -> tuple[str, str] | None:
+    quote: str | None = None
+    depth = 0
+    escaped = False
+    for idx, ch in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and quote is not None:
+            escaped = True
+            continue
+        if ch in ('"', "'", "`"):
+            if quote is None:
+                quote = ch
+            elif quote == ch:
+                quote = None
+            continue
+        if quote is not None:
+            continue
+        if ch in ("(", "[", "{"):
+            depth += 1
+        elif ch in (")", "]", "}"):
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch == op and idx > 0:
+            left = text[:idx].strip()
+            right = text[idx + 1 :].strip()
+            if left and right:
+                return left, right
+    return None
+
+
+def _eval_simple_multilang_condition(cond: str, env: dict[str, Any]) -> bool | None:
+    for op in ("===", "!==", "==", "!=", "<=", ">=", "<", ">"):
+        idx = cond.find(op)
+        if idx > 0:
+            left = _eval_simple_multilang_expr(cond[:idx], env)
+            right = _eval_simple_multilang_expr(cond[idx + len(op) :], env)
+            try:
+                if op in {"==", "==="}:
+                    return left == right
+                if op in {"!=", "!=="}:
+                    return left != right
+                if op == "<=":
+                    return left <= right
+                if op == ">=":
+                    return left >= right
+                if op == "<":
+                    return left < right
+                if op == ">":
+                    return left > right
+            except TypeError:
+                return None
+    val = _eval_simple_multilang_expr(cond, env)
+    if isinstance(val, bool):
+        return val
+    return None
+
+
+def _extract_multilang_print_output(line: str, env: dict[str, Any]) -> str | None:
+    """Extract simulated console text from C/C++/Java/JS/TS/Rust/Go print statements."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith(("//", "/*", "*")):
+        return None
+
+    # C printf(...) and Go fmt.Print / fmt.Printf(...)
+    m = re.search(r"\b(?:printf|fmt\.Printf?)\s*\((.*)\)\s*;?\s*$", stripped)
+    if m:
+        args = _split_top_level_args(m.group(1))
+        if not args:
+            return None
+        fmt_val = str(_eval_simple_multilang_expr(args[0], env))
+        if len(args) > 1 and "%" in fmt_val:
+            idx = 1
+            def _sub_fmt(_match: re.Match[str]) -> str:
+                nonlocal idx
+                if idx < len(args):
+                    val = _eval_simple_multilang_expr(args[idx], env)
+                    idx += 1
+                    return str(val)
+                return _match.group(0)
+            return re.sub(r"%(?:d|i|u|ld|lld|f|lf|s|c)", _sub_fmt, fmt_val)
+        if len(args) == 1:
+            return fmt_val
+        return " ".join(str(_eval_simple_multilang_expr(a, env)) for a in args)
+
+    # C puts(...)
+    m = re.search(r"\bputs\s*\((.*)\)\s*;?\s*$", stripped)
+    if m:
+        args = _split_top_level_args(m.group(1))
+        text = str(_eval_simple_multilang_expr(args[0], env)) if args else ""
+        return f"{text}\n"
+
+    # C++ std::cout << ... << std::endl;
+    if re.search(r"\b(?:std::)?cout\s*<<", stripped):
+        rhs = re.split(r"\b(?:std::)?cout\s*<<", stripped, maxsplit=1)[1].rstrip(";").strip()
+        chunks = [c.strip() for c in rhs.split("<<") if c.strip()]
+        out_parts: list[str] = []
+        for chunk in chunks:
+            if chunk in {"endl", "std::endl"}:
+                out_parts.append("\n")
+            else:
+                out_parts.append(str(_eval_simple_multilang_expr(chunk, env)))
+        return "".join(out_parts)
+
+    # Java System.out.println / System.out.print
+    m = re.search(r"\bSystem\.out\.(println|print)\s*\((.*)\)\s*;?\s*$", stripped)
+    if m:
+        is_ln = m.group(1) == "println"
+        args = _split_top_level_args(m.group(2))
+        text = str(_eval_simple_multilang_expr(args[0], env)) if args else ""
+        return f"{text}\n" if is_ln else text
+
+    # JS / TS console.log(...)
+    m = re.search(r"\bconsole\.log\s*\((.*)\)\s*;?\s*$", stripped)
+    if m:
+        args = _split_top_level_args(m.group(1))
+        rendered = " ".join(str(_eval_simple_multilang_expr(a, env)) for a in args)
+        return f"{rendered}\n"
+
+    # Rust println!(...) / print!(...)
+    m = re.search(r"\b(println|print)!\s*\((.*)\)\s*;?\s*$", stripped)
+    if m:
+        is_ln = m.group(1) == "println"
+        args = _split_top_level_args(m.group(2))
+        if not args:
+            return "\n" if is_ln else ""
+        fmt_val = str(_eval_simple_multilang_expr(args[0], env))
+        if len(args) > 1 and "{}" in fmt_val:
+            idx = 1
+            def _sub_rust(_match: re.Match[str]) -> str:
+                nonlocal idx
+                if idx < len(args):
+                    val = _eval_simple_multilang_expr(args[idx], env)
+                    idx += 1
+                    return str(val)
+                return _match.group(0)
+            fmt_val = re.sub(r"\{[^}]*\}", _sub_rust, fmt_val)
+        return f"{fmt_val}\n" if is_ln else fmt_val
+
+    # Go fmt.Println(...)
+    m = re.search(r"\bfmt\.Println\s*\((.*)\)\s*;?\s*$", stripped)
+    if m:
+        args = _split_top_level_args(m.group(1))
+        rendered = " ".join(str(_eval_simple_multilang_expr(a, env)) for a in args)
+        return f"{rendered}\n"
+
+    return None
+
+
 def _simulate_multilang_cst(source_code: str, language: str) -> dict[str, Any]:
     """Generate deterministic line-anchored trace steps for non-Python CST languages."""
     report = extract_multilang_evidence(source_code, language=language)
@@ -1029,22 +1281,25 @@ def _simulate_multilang_cst(source_code: str, language: str) -> dict[str, Any]:
     traversals = evidence.get("linked_list_traversal", [])
     loops = evidence.get("loops", [])
 
-    func_name = funcs[0]["name"] if funcs else "main"
-    func_line = funcs[0]["start_line"] if funcs else 1
-    func_end = funcs[0]["end_line"] if funcs else len(lines)
+    main_fn = next((f for f in funcs if f["name"] == "main"), None)
+    entry_fn = main_fn or (funcs[0] if funcs else None)
+    func_name = entry_fn["name"] if entry_fn else "main"
+    func_line = entry_fn["start_line"] if entry_fn else 1
+    func_end = entry_fn["end_line"] if entry_fn else len(lines)
 
-    if funcs:
-        add_step(
-            func_line,
-            "FUNCTION_DEF",
-            f"Defined `{func_name}` in {language}.",
-            {},
-            ["<program>"],
-            [],
-            flow_phase="INITIALIZE",
-            flow_badge="START / INIT",
-            jump_summary=f"Registered {func_name} at Line {func_line}",
-        )
+    if traversals or loops or structure_report["topic_classification"] == "Recursion":
+        if funcs:
+            add_step(
+                funcs[0]["start_line"],
+                "FUNCTION_DEF",
+                f"Defined `{funcs[0]['name']}` in {language}.",
+                {},
+                ["<program>"],
+                [],
+                flow_phase="INITIALIZE",
+                flow_badge="START / INIT",
+                jump_summary=f"Registered {funcs[0]['name']} at Line {funcs[0]['start_line']}",
+            )
 
     if traversals:
         trav = traversals[0]
@@ -1262,6 +1517,22 @@ def _simulate_multilang_cst(source_code: str, language: str) -> dict[str, Any]:
                 condition_result="TRUE",
                 jump_summary=f"Iteration {idx + 1} at Line {start_ln} -> Body executes",
             )
+            loop_env = {"i": idx, "total": running_total, "sum": running_total}
+            for body_ln in range(start_ln + 1, end_ln):
+                printed = _extract_multilang_print_output(lines[body_ln - 1], loop_env)
+                if printed is not None:
+                    stdout_chunks.append(printed)
+                    add_step(
+                        body_ln,
+                        "CONSOLE_OUTPUT",
+                        f"Printed `{printed.rstrip()}` on iteration {idx + 1}.",
+                        {k: str(v) for k, v in loop_env.items()},
+                        call_stack,
+                        [],
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="CONSOLE OUTPUT",
+                        jump_summary=f"Console output at Line {body_ln}",
+                    )
             add_step(
                 max(start_ln, end_ln - 1),
                 "LOOP_ITERATION",
@@ -1284,6 +1555,175 @@ def _simulate_multilang_cst(source_code: str, language: str) -> dict[str, Any]:
             flow_badge="PROGRAM END",
             jump_summary=f"Loop finished -> Returned {running_total} at Line {end_ln}",
         )
+    else:
+        # Sequential / general program tracer for C, C++, Java, JS, TS, Rust, Go.
+        env: dict[str, Any] = {}
+        str_vars: dict[str, str] = {}
+        call_stack = ["<program>"]
+
+        # 1. Preprocessor / package / import headers first.
+        header_re = re.compile(r"^\s*(?:#\s*(?:include|define|pragma)\b|import\b|using\b|package\b|use\b)")
+        for idx, raw_line in enumerate(lines, start=1):
+            if header_re.match(raw_line):
+                add_step(
+                    idx,
+                    "VARIABLE_ASSIGN",
+                    f"Loaded directive `{raw_line.strip()}`.",
+                    dict(str_vars),
+                    call_stack,
+                    [],
+                    flow_phase="INITIALIZE",
+                    flow_badge="START / INIT",
+                    jump_summary=f"Processed header/import at Line {idx}",
+                )
+
+        # 2. Enter main / entry function if one exists.
+        if entry_fn is not None:
+            call_stack = ["<program>", f"{func_name}()"]
+            add_step(
+                func_line,
+                "FUNCTION_CALL",
+                f"Entered `{func_name}()` execution frame.",
+                dict(str_vars),
+                call_stack,
+                [],
+                flow_phase="FUNCTION_CALL",
+                flow_badge="FUNCTION CALL",
+                jump_summary=f"Starting `{func_name}()` at Line {func_line}",
+            )
+            scan_start = func_line + 1
+            scan_end = func_end
+        else:
+            scan_start = 1
+            scan_end = len(lines)
+
+        assign_re = re.compile(
+            r"^\s*(?:const\s+|let(?:\s+mut)?\s+|var\s+|auto\s+|int\s+|long\s+|float\s+|double\s+|char\s*\*?\s*|bool\s+|string\s+|String\s+|size_t\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*(.+?)\s*;?\s*$"
+        )
+        if_re = re.compile(r"^\s*(?:else\s+)?if\s*\((.+)\)\s*\{?\s*$|^\s*(?:else\s+)?if\s+(.+?)\s*\{\s*$")
+        ret_re = re.compile(r"^\s*return(?:\s+(.*?))?\s*;?\s*$")
+
+        skip_until_brace_depth: int | None = None
+        brace_depth = 0
+        ln = scan_start
+        while ln <= scan_end and len(steps) < MAX_SIMULATION_STEPS - 1:
+            raw_line = lines[ln - 1]
+            stripped = raw_line.strip()
+
+            if skip_until_brace_depth is not None:
+                brace_depth += raw_line.count("{") - raw_line.count("}")
+                if brace_depth <= skip_until_brace_depth:
+                    skip_until_brace_depth = None
+                ln += 1
+                continue
+
+            brace_depth += raw_line.count("{") - raw_line.count("}")
+
+            if (
+                not stripped
+                or stripped in {"{", "}", "};"}
+                or stripped.startswith(("//", "/*", "*", "#"))
+                or header_re.match(raw_line)
+            ):
+                ln += 1
+                continue
+
+            # Check print/output statements before generic assignment regex.
+            printed = _extract_multilang_print_output(stripped, env)
+            if printed is not None:
+                stdout_chunks.append(printed)
+                preview = printed.replace("\n", "\\n")
+                add_step(
+                    ln,
+                    "CONSOLE_OUTPUT",
+                    f"Printed `{preview}` to stdout.",
+                    dict(str_vars),
+                    call_stack,
+                    [],
+                    flow_phase="BODY_EXECUTE",
+                    flow_badge="CONSOLE OUTPUT",
+                    jump_summary=f"Output `{preview}` at Line {ln}",
+                )
+                ln += 1
+                continue
+
+            ret_match = ret_re.match(stripped)
+            if ret_match:
+                ret_expr = (ret_match.group(1) or "").strip()
+                ret_val = _eval_simple_multilang_expr(ret_expr, env) if ret_expr else None
+                ret_str = "void" if ret_val is None else str(ret_val)
+                add_step(
+                    ln,
+                    "RETURN",
+                    f"Returned `{ret_str}` from `{func_name}()`.",
+                    dict(str_vars),
+                    call_stack,
+                    [],
+                    flow_phase="RETURN",
+                    flow_badge="RETURN VALUE",
+                    jump_summary=f"Returning `{ret_str}` at Line {ln}",
+                )
+                break
+
+            if_match = if_re.match(stripped)
+            if if_match:
+                cond_expr = (if_match.group(1) or if_match.group(2) or "").strip()
+                cond_val = _eval_simple_multilang_condition(cond_expr, env)
+                taken = True if cond_val is None else cond_val
+                add_step(
+                    ln,
+                    "CONDITION_TRUE" if taken else "CONDITION_FALSE",
+                    f"Condition `{cond_expr}` evaluated to `{taken}`.",
+                    dict(str_vars),
+                    call_stack,
+                    [],
+                    flow_phase="CONDITION_EVAL",
+                    flow_badge="CONDITION CHECK",
+                    condition_expression=cond_expr,
+                    condition_result="TRUE" if taken else "FALSE",
+                    jump_summary=(
+                        f"Condition `{cond_expr}` is True -> Entering branch at Line {ln + 1}"
+                        if taken
+                        else f"Condition `{cond_expr}` is False -> Skipping branch"
+                    ),
+                )
+                if not taken and "{" in raw_line:
+                    skip_until_brace_depth = brace_depth - 1
+                ln += 1
+                continue
+
+            assign_match = assign_re.match(stripped)
+            if assign_match and not stripped.startswith(("if", "else", "for", "while", "switch", "return")):
+                var_name = assign_match.group(1)
+                rhs_expr = assign_match.group(2)
+                val = _eval_simple_multilang_expr(rhs_expr, env)
+                env[var_name] = val
+                str_vars[var_name] = repr(val) if isinstance(val, str) else str(val)
+                add_step(
+                    ln,
+                    "VARIABLE_ASSIGN",
+                    f"Set `{var_name} = {str_vars[var_name]}`.",
+                    dict(str_vars),
+                    call_stack,
+                    [],
+                    flow_phase="INITIALIZE" if len(steps) <= 2 else "BODY_EXECUTE",
+                    flow_badge="VARIABLE ASSIGN",
+                    jump_summary=f"Assigned {var_name} = {str_vars[var_name]} at Line {ln}",
+                )
+            ln += 1
+
+        if steps:
+            add_step(
+                steps[-1]["line_number"],
+                "RETURN",
+                "Program execution completed cleanly.",
+                dict(str_vars),
+                ["<program>"],
+                [],
+                flow_phase="TERMINATE",
+                flow_badge="PROGRAM END",
+                jump_summary="Program finished -> End of trace",
+            )
 
     _finalize_next_lines(steps)
     return {

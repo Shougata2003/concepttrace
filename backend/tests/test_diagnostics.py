@@ -177,3 +177,19 @@ def test_diagnostics_endpoints_integration(tmp_path, monkeypatch) -> None:
         )
         assert sim_res.status_code == 200
         assert sim_res.json()["diagnostics"]["is_valid"] is True
+
+
+def test_structure_summary_has_no_raw_markdown_markers() -> None:
+    c_code = (
+        "#include<stdio.h>\n"
+        "int main(){\n"
+        '    printf("Hello World");\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    report = run_comprehensive_diagnostics(c_code, "c")
+    assert report["is_valid"] is True
+    summary_text = report["structure_summary"]["plain_english_summary"]
+    assert "**" not in summary_text
+    assert "Functions & Expressions" in summary_text
+

@@ -73,6 +73,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  const [submissionSimSummary, setSubmissionSimSummary] = useState(null);
   const [simulation, setSimulation] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
   const [simError, setSimError] = useState(null);
@@ -139,6 +140,7 @@ export default function App() {
     setAssessmentCompleted(false);
     setTurnHistory([]);
     setReport(null);
+    setSubmissionSimSummary(null);
     setSimulation(null);
     setSimError(null);
     setError(null);
@@ -147,6 +149,7 @@ export default function App() {
   const handleSourceCodeChange = useCallback((newCode) => {
     setSourceCode(newCode);
     setDiagnostics(null);
+    setSubmissionSimSummary(null);
     setSimulation(null);
     setSimError(null);
     setError(null);
@@ -196,6 +199,7 @@ export default function App() {
     setAssessmentCompleted(false);
     setTurnHistory([]);
     setReport(null);
+    setSubmissionSimSummary(null);
     setSimulation(null);
     setError(null);
   }, []);
@@ -232,6 +236,9 @@ export default function App() {
         language,
         source_code: sourceCode,
       });
+      if (sub.simulation_summary) {
+        setSubmissionSimSummary(sub.simulation_summary);
+      }
       const analyzed = await analyzeSubmission(sub.id);
       setAnalysis(analyzed);
       setAssessmentId(analyzed.assessment_id);
@@ -594,6 +601,7 @@ export default function App() {
                 onOpenSimulator={() => handleRunSimulation(true)}
                 onStartProbe={handleStartProbe}
                 simulation={simulation}
+                simulationSummary={simulation || submissionSimSummary}
                 simLoading={simLoading}
                 simError={simError}
                 onRunSimulation={() => handleRunSimulation(false)}
@@ -634,6 +642,8 @@ export default function App() {
                   onRunSimulation={() => handleRunSimulation(false)}
                   simLoading={simLoading}
                   simulation={simulation}
+                  issues={diagnostics?.whats_wrong || []}
+                  evidence={analysis?.evidence || []}
                 />
               </div>
             )}

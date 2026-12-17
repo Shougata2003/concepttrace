@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 import CodeEditor from "./CodeEditor.jsx";
 import StatusBadge from "./StatusBadge.jsx";
 
@@ -275,6 +276,8 @@ export default function ExecutionSimulator({
   onRunSimulation,
   simLoading = false,
   simulation,
+  issues = [],
+  evidence = [],
 }) {
   const steps = simulation?.steps || [];
   const totalSteps = steps.length;
@@ -313,6 +316,10 @@ export default function ExecutionSimulator({
   }, [isPlaying, speed, stepIndex, totalSteps]);
 
   const codeLines = useMemo(() => (sourceCode || "").split("\n"), [sourceCode]);
+  const tokenLines = useMemo(
+    () => tokenizeCodeLines(sourceCode, simulation?.language || language),
+    [sourceCode, simulation?.language, language]
+  );
 
   const activeStep = steps[stepIndex] || null;
   const prevStep = stepIndex > 0 ? steps[stepIndex - 1] : null;
@@ -486,6 +493,8 @@ export default function ExecutionSimulator({
           onLanguageChange={onLanguageChange}
           sourceCode={sourceCode}
           onChange={onSourceCodeChange}
+          evidence={evidence}
+          issues={issues}
         />
       )}
 
@@ -591,6 +600,7 @@ export default function ExecutionSimulator({
             </div>
             {codeLines.map((line, idx) => {
               const lineNo = idx + 1;
+              const lineTokens = tokenLines[idx] || [];
               const isActive = activeStep?.line_number === lineNo;
               const isVisited = !isActive && visitedLines.has(lineNo);
               const lineCls = isActive
@@ -602,7 +612,13 @@ export default function ExecutionSimulator({
                 <div key={`spot-ln-${lineNo}`} className={`diff-line ${lineCls}`}>
                   <span className="diff-line-no">{lineNo}</span>
                   <span>
-                    {line || " "}
+                    {lineTokens.length > 0
+                      ? lineTokens.map((tok, tIdx) => (
+                          <span key={tIdx} className={`tok-${tok.type}`}>
+                            {tok.text}
+                          </span>
+                        ))
+                      : line || " "}
                     {isActive && activeTag && (
                       <span
                         className="gutter-flow-tag"

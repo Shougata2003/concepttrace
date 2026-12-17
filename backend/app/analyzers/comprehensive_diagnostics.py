@@ -333,7 +333,7 @@ def _build_plain_english_summary(language: str, structure: dict[str, Any]) -> st
     fn_names = [f["name"] for f in structure.get("functions", [])]
     loop_count = len(structure.get("loops", []))
     cond_count = len(structure.get("conditions", []))
-    parts = [f"Analyzed {language.upper()} submission classified as **{topic}**."]
+    parts = [f"Analyzed {language.upper()} submission classified as {topic}."]
     if fn_names:
         parts.append(f"Defines {len(fn_names)} function(s): {', '.join(fn_names[:4])}.")
     if loop_count or cond_count:

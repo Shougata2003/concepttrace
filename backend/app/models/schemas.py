@@ -16,6 +16,7 @@ class SubmissionResponse(BaseModel):
     source_code: str
     created_at: str
     diagnostics: dict[str, Any] | None = None
+    simulation_summary: dict[str, Any] | None = None
 
 
 class DiagnosticsRequest(BaseModel):

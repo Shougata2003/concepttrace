@@ -308,7 +308,7 @@ textarea {
 .code-editor-shell {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: var(--bg-canvas);
+  background: #0d1117;
   overflow: hidden;
 }
 
@@ -316,23 +316,25 @@ textarea {
   display: grid;
   grid-template-columns: 3.4rem 1fr;
   font-family: var(--font-mono);
-  font-size: 0.95rem;
+  font-size: 15px;
   line-height: 1.75;
   letter-spacing: 0.01em;
 }
 
 .line-gutter {
-  background: #0e1422;
+  background: #0b0f17;
   border-right: 1px solid var(--border-subtle);
   padding: 0.75rem 0.45rem;
   text-align: right;
   user-select: none;
   color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1.75;
 }
 
 .line-num {
   display: block;
-  padding-right: 0.2rem;
+  padding-right: 0.25rem;
 }
 
 .line-num-highlighted {
@@ -342,23 +344,136 @@ textarea {
   font-weight: 700;
 }
 
-.code-textarea {
-  width: 100%;
+.line-num-error {
+  color: #fca5a5;
+  background: rgba(244, 71, 71, 0.25);
+  border-left: 3px solid #f44747;
+  border-radius: 3px;
+  font-weight: 700;
+}
+
+.code-overlay-wrap {
+  position: relative;
+  min-width: 0;
   min-height: 310px;
-  resize: vertical;
-  border: none;
-  background: transparent;
-  color: #f8fafc;
+}
+
+.code-highlight-layer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
   padding: 0.75rem 0.9rem;
   font-family: var(--font-mono);
-  font-size: 0.95rem;
+  font-size: 15px;
   line-height: 1.75;
   letter-spacing: 0.01em;
   tab-size: 4;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  color: #d4d4d4;
+}
+
+.code-highlight-line {
+  display: block;
+  min-height: 1.75em;
+}
+
+.code-line-error {
+  background: rgba(244, 71, 71, 0.14);
+  margin: 0 -0.9rem;
+  padding: 0 0.9rem;
+}
+
+.code-line-error .tok-directive,
+.code-line-error .tok-header,
+.code-line-error .tok-keyword,
+.code-line-error .tok-control,
+.code-line-error .tok-function,
+.code-line-error .tok-string,
+.code-line-error .tok-comment,
+.code-line-error .tok-number,
+.code-line-error .tok-property,
+.code-line-error .tok-plain,
+.code-line-error .tok-punctuation {
+  text-decoration: underline wavy #f44747;
+  text-underline-offset: 3px;
+}
+
+.tok-directive {
+  color: #4ec9b0;
+}
+.tok-header {
+  color: #ce9178;
+}
+.tok-keyword {
+  color: #569cd6;
+}
+.tok-control {
+  color: #c586c0;
+}
+.tok-function {
+  color: #dcdcaa;
+}
+.tok-string {
+  color: #ce9178;
+}
+.tok-comment {
+  color: #6a9955;
+  font-style: italic;
+}
+.tok-number {
+  color: #b5cea8;
+}
+.tok-property {
+  color: #9cdcfe;
+}
+.tok-plain,
+.tok-punctuation {
+  color: #d4d4d4;
+}
+
+.code-textarea {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  min-height: 310px;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: #ffffff;
+  padding: 0.75rem 0.9rem;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+}
+
+.code-textarea::placeholder {
+  color: #64748b;
+  -webkit-text-fill-color: #64748b;
 }
 
 .code-textarea:focus {
   outline: none;
+}
+
+.code-editor-footer {
+  padding: 0.42rem 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+  background: #0b0f17;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .diff-panel {

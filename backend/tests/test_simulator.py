@@ -253,3 +253,40 @@ def test_binary_search_and_bubble_sort_simulation() -> None:
     assert sort_res["final_output"] == "[1, 2, 5, 8]\n"
     assert sort_res["code_structure_report"]["topic_classification"] == "Searching / Sorting"
 
+
+def test_c_hello_world_emits_ordered_steps_and_stdout(client: TestClient) -> None:
+    c_code = (
+        "#include<stdio.h>\n"
+        "int main(){\n"
+        '    printf("Hello World");\n'
+        "    return 0;\n"
+        "}\n"
+    )
+    res = simulate_code_execution(c_code, language="c")
+
+    assert res["status"] == "ok"
+    assert res["total_steps"] >= 4
+    assert "Hello World" in res["final_output"]
+    phases = [s["flow_phase"] for s in res["steps"]]
+    assert "INITIALIZE" in phases
+    assert "FUNCTION_CALL" in phases
+    assert "RETURN" in phases
+    assert "TERMINATE" in phases
+    assert any(s["process_type"] == "CONSOLE_OUTPUT" for s in res["steps"])
+
+    # Also verify POST /api/submissions attaches simulation_summary with final_output & total_steps.
+    sub_res = client.post(
+        "/api/submissions",
+        json={
+            "student_ref": "c-tester",
+            "language": "c",
+            "source_code": c_code,
+        },
+    )
+    assert sub_res.status_code == 201
+    sim_summary = sub_res.json()["simulation_summary"]
+    assert sim_summary is not None
+    assert "Hello World" in sim_summary["final_output"]
+    assert sim_summary["total_steps"] >= 4
+
+

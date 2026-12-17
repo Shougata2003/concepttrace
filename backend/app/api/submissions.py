@@ -7,6 +7,7 @@ from app.analyzers.comprehensive_diagnostics import run_comprehensive_diagnostic
 from app.analyzers.concept_detector import extract_code_evidence
 from app.analyzers.multilang_analyzer import SUPPORTED_LANGUAGES, analyze_source_code
 from app.engine.adaptive_engine import AdaptiveEngine
+from app.engine.execution_simulator import simulate_code_execution
 from app.models.database import get_connection, utc_now_iso
 from app.models.schemas import (
     AnalyzeSubmissionResponse,
@@ -64,6 +65,14 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
             },
         )
 
+    sim_result = simulate_code_execution(payload.source_code, language=lang)
+    simulation_summary = {
+        "status": sim_result.get("status", "ok"),
+        "final_output": sim_result.get("final_output", ""),
+        "total_steps": sim_result.get("total_steps", 0),
+        "truncated": bool(sim_result.get("truncated", False)),
+    }
+
     created_at = utc_now_iso()
     with get_connection() as conn:
         cursor = conn.execute(
@@ -82,6 +91,7 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
         source_code=payload.source_code,
         created_at=created_at,
         diagnostics=diagnostics,
+        simulation_summary=simulation_summary,
     )
 
 
