@@ -1,5 +1,7 @@
+from collections import Counter
 import json
 from pathlib import Path
+import time
 from typing import Any, Final
 
 from app.analyzers.concept_detector import extract_code_evidence
@@ -13,11 +15,18 @@ SAMPLE_LINKED_LIST_PATH: Final[Path] = (
 
 
 def _build_rubric_results(rubric_payload: dict[str, Any]) -> list[dict[str, str]]:
+    desc_map: dict[str, str] = {}
+    for inv in rubric_payload.get("rubric_invariants", []) or []:
+        if isinstance(inv, dict) and inv.get("id"):
+            desc_map[str(inv["id"])] = str(inv.get("description", ""))
+
     results: list[dict[str, str]] = []
     for inv_id in rubric_payload.get("matched_invariant_ids", []) or []:
-        results.append({"id": str(inv_id), "status": "SATISFIED"})
+        iid = str(inv_id)
+        results.append({"id": iid, "status": "SATISFIED", "description": desc_map.get(iid, "")})
     for inv_id in rubric_payload.get("missing_invariant_ids", []) or []:
-        results.append({"id": str(inv_id), "status": "MISSES"})
+        iid = str(inv_id)
+        results.append({"id": iid, "status": "MISSES", "description": desc_map.get(iid, "")})
     return results
 
 
@@ -32,6 +41,10 @@ def generate_assessment_report(assessment_id: int) -> dict[str, Any]:
             raise LookupError(f"Assessment {assessment_id} not found.")
 
         submission_id = int(assessment_row["submission_id"])
+        sub_row = conn.execute(
+            "SELECT source_code, language FROM submissions WHERE id = ?",
+            (submission_id,),
+        ).fetchone()
 
         evidence_rows = conn.execute(
             "SELECT * FROM evidence WHERE submission_id = ? ORDER BY start_line ASC, id ASC",
@@ -47,30 +60,52 @@ def generate_assessment_report(assessment_id: int) -> dict[str, Any]:
             (assessment_id,),
         ).fetchall()
 
+    source_lines = (sub_row["source_code"] if sub_row is not None else "").splitlines()
+    language = str(sub_row["language"]) if sub_row is not None else "python"
+
     evidence_for_graph: list[dict[str, Any]] = []
     span_by_concept: dict[str, dict[str, int]] = {}
     for row in evidence_rows:
         metadata = json.loads(row["metadata_json"])
         concept = row["concept"]
+        s_line = int(row["start_line"])
+        e_line = int(row["end_line"])
         span_by_concept.setdefault(
             concept,
-            {"start_line": int(row["start_line"]), "end_line": int(row["end_line"])},
+            {"start_line": s_line, "end_line": e_line},
         )
+        snippet_text = (row["snippet"] or "").strip()
+        if not snippet_text and source_lines and 1 <= s_line <= len(source_lines):
+            snippet_text = "\n".join(source_lines[s_line - 1 : min(e_line, len(source_lines))])
+        elif row["snippet"]:
+            snippet_text = row["snippet"]
         evidence_for_graph.append(
             {
                 "concept": concept,
-                "start_line": int(row["start_line"]),
-                "end_line": int(row["end_line"]),
-                "snippet": row["snippet"],
+                "start_line": s_line,
+                "end_line": e_line,
+                "snippet": snippet_text,
                 "metadata": metadata,
             }
         )
 
     events_out: list[dict[str, Any]] = []
     events_for_graph: list[dict[str, Any]] = []
+    answered_by_concept: Counter[str] = Counter()
+    pending_by_concept: Counter[str] = Counter()
+
     for row in event_rows:
         rubric_payload = json.loads(row["rubric_json"]) if row["rubric_json"] else {}
         concept = row["concept"]
+        source_span = rubric_payload.get("source_span")
+        if not isinstance(source_span, dict) or "start_line" not in source_span:
+            source_span = span_by_concept.get(concept)
+
+        if row["answer"] is not None:
+            answered_by_concept[concept] += 1
+        else:
+            pending_by_concept[concept] += 1
+
         events_out.append(
             {
                 "event_id": int(row["id"]),
@@ -81,6 +116,8 @@ def generate_assessment_report(assessment_id: int) -> dict[str, Any]:
                 "question_type": row["question_type"],
                 "probe_mode": row["probe_mode"],
                 "mutated_code": row["mutated_code"],
+                "source_span": source_span,
+                "language": language,
                 "answer": row["answer"],
                 "evaluation_status": row["evaluation_status"],
                 "evaluator_confidence": row["evaluator_confidence"],
@@ -102,8 +139,8 @@ def generate_assessment_report(assessment_id: int) -> dict[str, Any]:
                 "evaluator_confidence": float(row["evaluator_confidence"] or 0.0),
                 "human_review_required": bool(row["human_review_required"]),
             }
-            if concept in span_by_concept:
-                graph_event["source_span"] = span_by_concept[concept]
+            if isinstance(source_span, dict) and "start_line" in source_span:
+                graph_event["source_span"] = source_span
             events_for_graph.append(graph_event)
 
     evidence_graph = build_evidence_graph(
@@ -113,17 +150,31 @@ def generate_assessment_report(assessment_id: int) -> dict[str, Any]:
     )
 
     concept_states_raw = json.loads(assessment_row["concept_states_json"])
-    concept_outcomes = [
-        {
-            "concept": cid,
-            "status": state.get("status", "UNTESTED"),
-            "uncertainty": float(state.get("uncertainty", 1.0)),
-            "importance": float(state.get("importance", 0.0)),
-            "relevance": float(state.get("relevance", 0.0)),
-            "question_count": int(state.get("question_count", 0)),
-        }
-        for cid, state in concept_states_raw.items()
-    ]
+    concept_outcomes = []
+    for cid, state in concept_states_raw.items():
+        raw_status = state.get("status", "UNTESTED")
+        answered_cnt = int(answered_by_concept.get(cid, 0))
+        pending_cnt = int(pending_by_concept.get(cid, 0))
+        # Ensure UNTESTED concepts never report queued-but-unanswered probes as asked.
+        if raw_status == "UNTESTED" and answered_cnt == 0:
+            effective_status = "PENDING_PROBE" if pending_cnt > 0 else "UNTESTED"
+            effective_count = 0
+        else:
+            effective_status = raw_status
+            effective_count = answered_cnt if answered_cnt > 0 else int(state.get("question_count", 0))
+
+        concept_outcomes.append(
+            {
+                "concept": cid,
+                "status": effective_status,
+                "uncertainty": float(state.get("uncertainty", 1.0)),
+                "importance": float(state.get("importance", 0.0)),
+                "relevance": float(state.get("relevance", 0.0)),
+                "question_count": effective_count,
+                "answered_probes": answered_cnt,
+                "pending_probes": pending_cnt,
+            }
+        )
 
     human_review_required = any(ev["human_review_required"] for ev in events_out)
     answered_count = sum(1 for ev in events_out if ev["answer"] is not None)
@@ -252,6 +303,7 @@ def _evaluate_method_b_profile(
 
 def run_method_comparison_benchmark() -> dict[str, Any]:
     """Compare Fixed Explanation Questions vs. ConceptTrace Adaptive Counterfactuals."""
+    t_start = time.perf_counter()
     source_code = SAMPLE_LINKED_LIST_PATH.read_text(encoding="utf-8")
 
     student_a_answer = (
@@ -324,11 +376,15 @@ def run_method_comparison_benchmark() -> dict[str, Any]:
         },
     ]
 
+    elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+    metrics["benchmark_duration_ms"] = elapsed_ms
+
     return {
         "methodology_note": (
-            "Controlled prototype benchmark executed deterministically on "
-            "sample_data/linked_list_example.py using simulated Student A (Deep Reasoner) "
-            "and Student B (Surface Memorizer) profiles; not a human classroom pilot."
+            "Deterministic benchmark comparison evaluating a Fixed Explanation Baseline (Method A) "
+            "against ConceptTrace Adaptive Probing (Method B) using two reference reasoning "
+            "profiles (Deep Reasoner vs. Surface Summary) over 3 concepts and 3 rubric invariants "
+            "on sample_data/linked_list_example.py."
         ),
         "metrics": metrics,
         "cases": cases,

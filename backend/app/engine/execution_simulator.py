@@ -19,6 +19,8 @@ _PROCESS_META: Final[dict[str, tuple[str, str]]] = {
     "LOOP_ITERATION": ("Loop Iteration", "cyan"),
     "VARIABLE_ASSIGN": ("Variable Assign", "blue"),
     "POINTER_ADVANCE": ("Pointer Advance", "emerald"),
+    "DP_TRANSITION": ("DP State Transition", "cyan"),
+    "DS_UPDATE": ("Data Structure Update", "emerald"),
     "CONSOLE_OUTPUT": ("Console Output", "green"),
     "RETURN": ("Return", "pink"),
     "STEP_ERROR": ("Error / Hint", "red"),
@@ -238,6 +240,10 @@ def _derive_timeline_fields(
             tag = "Loop Back"
         elif process_type == "POINTER_ADVANCE":
             tag = "Advance"
+        elif process_type == "DP_TRANSITION":
+            tag = "DP State"
+        elif process_type == "DS_UPDATE":
+            tag = "DS Update"
         elif process_type == "RETURN" or flow_phase == "RETURN":
             tag = "Return"
         elif process_type == "FUNCTION_CALL" or flow_phase in {"FUNCTION_CALL", "RECURSIVE_CALL"}:
@@ -1173,10 +1179,42 @@ def _build_multilang_structure_report(
     }
 
 
+def _derive_control_flow_role(step: dict[str, Any]) -> str:
+    ptype = str(step.get("process_type") or "")
+    phase = str(step.get("flow_phase") or "")
+    detail = f"{step.get('timeline_detail', '')} {step.get('whats_happening', '')}".lower()
+    if ptype == "DP_TRANSITION" or re.search(r"\b(?:dp|memo|cache|table)\s*\[", detail):
+        return "DP STATE TRANSITION"
+    if ptype in {"DS_UPDATE", "POINTER_ADVANCE"}:
+        return "DATA STRUCTURE UPDATE"
+    if phase == "TERMINATE":
+        return "PROGRAM END"
+    if ptype == "RETURN" or phase == "RETURN":
+        return "RETURN"
+    if ptype == "FUNCTION_CALL" or phase in {"FUNCTION_CALL", "RECURSIVE_CALL"}:
+        return "FUNCTION CALL"
+    if ptype in {"CONDITION_TRUE", "CONDITION_FALSE"} or phase == "CONDITION_EVAL":
+        return "CONDITION CHECK"
+    if ptype == "LOOP_ITERATION" or phase == "LOOP_BACK":
+        return "LOOP ITERATION"
+    if ptype == "CONSOLE_OUTPUT":
+        return "CONSOLE OUTPUT"
+    if ptype == "INPUT_READ":
+        return "INPUT READ"
+    if ptype == "STEP_ERROR":
+        return "ERROR CHECK"
+    if ptype == "FUNCTION_DEF":
+        return "FUNCTION REGISTERED"
+    if ptype == "DECLARE":
+        return "DECLARATION"
+    return "STATE UPDATE"
+
+
 def _finalize_next_lines(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Populate `next_line_number` from consecutive steps and None on program end."""
+    """Populate `next_line_number` and explicit `control_flow_role` on every step."""
     for idx, step in enumerate(steps):
         step["next_line_number"] = steps[idx + 1]["line_number"] if idx + 1 < len(steps) else None
+        step["control_flow_role"] = _derive_control_flow_role(step)
     return steps
 
 
@@ -1893,6 +1931,22 @@ class _PythonAstSimulator:
                         beginner_note=f"`{label}` moves forward to `{_format_value(val)}`.",
                         whats_not_happening="Previous nodes are untouched; only the pointer reference moved.",
                         changed_variables=changed,
+                    )
+                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name) and target.value.id.lower() in {"dp", "memo", "cache", "tab", "table"}:
+                    self._emit(
+                        stmt.lineno,
+                        "DP_TRANSITION",
+                        f"Updated DP state `{label} = {_format_value(val)}`.",
+                        env,
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="DP STATE TRANSITION",
+                        timeline_tag="DP State",
+                        timeline_detail=f"{label} = {_format_value(val)}",
+                        jump_summary=f"DP transition {label} = {_format_value(val)} at Line {stmt.lineno}",
+                        whats_happening=f"DP State Transition: `{label}` = `{_format_value(val)}`",
+                        beginner_note=f"Computed and memoized subproblem state `{label}` = `{_format_value(val)}`.",
+                        whats_not_happening="Does not recompute earlier DP states.",
+                        changed_variables=[target.value.id],
                     )
                 else:
                     is_init = len(self.call_stack) == 1 or len(self.steps) <= 3
@@ -4112,10 +4166,35 @@ def simulate_code_execution(
         }
 
     if lang != "python":
-        return _simulate_multilang_cst(source_code, lang, stdin_input=stdin_input)
+        res = _simulate_multilang_cst(source_code, lang, stdin_input=stdin_input)
+        if res.get("code_structure_report") is not None:
+            from app.analyzers.code_optimizer import _detect_topic_signals
+
+            rep = res["code_structure_report"]
+            topic_name, _, _ = _detect_topic_signals(
+                source_code,
+                lang,
+                loops_count=len(rep.get("loops", [])),
+                has_recursion=rep.get("topic_classification") == "Recursion",
+                has_oop=rep.get("topic_classification") == "OOP & Polymorphism",
+                has_linked_list=rep.get("topic_classification") == "Linked List Traversal",
+            )
+            rep["detected_topic"] = topic_name
+        return res
 
     tree: ast.Module = analysis["tree"]
     structure_report = _extract_python_structure_report(tree, analysis["lines"])
+    from app.analyzers.code_optimizer import _detect_topic_signals
+
+    py_topic, _, _ = _detect_topic_signals(
+        source_code,
+        "python",
+        loops_count=len(structure_report.get("loops", [])),
+        has_recursion=structure_report.get("topic_classification") == "Recursion",
+        has_oop=structure_report.get("topic_classification") == "OOP & Polymorphism",
+        has_linked_list=structure_report.get("topic_classification") == "Linked List Traversal",
+    )
+    structure_report["detected_topic"] = py_topic
     simulator = _PythonAstSimulator(stdin_input=stdin_input)
     try:
         simulator.run(tree)

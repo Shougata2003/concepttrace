@@ -1,23 +1,7 @@
 import { useMemo } from "react";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
+import SafeMarkdown from "./SafeMarkdown.jsx";
 import StatusBadge from "./StatusBadge.jsx";
-
-function renderInlineCodePills(text) {
-  if (!text) {
-    return null;
-  }
-  const parts = String(text).split(/(`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
-      return (
-        <code key={idx} className="inline-code-pill">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
-}
 
 function computeChangedLines(originalCode, mutatedCode) {
   const origLines = (originalCode || "").split("\n");
@@ -201,9 +185,9 @@ export default function QuestionCard({
         </div>
       )}
 
-      <p style={{ fontSize: "0.98rem", fontWeight: 600, margin: "0 0 1rem", lineHeight: 1.6 }}>
-        {renderInlineCodePills(question.question)}
-      </p>
+      <div className="probe-question-box">
+        <SafeMarkdown content={question.question} />
+      </div>
 
       <div className="grid-2" style={{ marginBottom: "1rem" }}>
         <div className="diff-panel">

@@ -18,6 +18,7 @@ class SubmissionResponse(BaseModel):
     created_at: str
     diagnostics: dict[str, Any] | None = None
     simulation_summary: dict[str, Any] | None = None
+    complexity_and_optimization: dict[str, Any] | None = None
 
 
 class DiagnosticsRequest(BaseModel):
@@ -140,6 +141,12 @@ class AuthResponse(BaseModel):
 
 
 class SimulateRequest(BaseModel):
+    source_code: str
+    language: str = "python"
+    stdin_input: str = Field(default="", max_length=4000)
+
+
+class OptimizeRequest(BaseModel):
     source_code: str
     language: str = "python"
     stdin_input: str = Field(default="", max_length=4000)

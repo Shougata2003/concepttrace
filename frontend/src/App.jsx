@@ -16,6 +16,7 @@ import {
   getBenchmark,
   getCurrentUser,
   getReport,
+  optimizeCode,
   reviewEvent,
   simulateCode,
   startAssessment,
@@ -99,6 +100,7 @@ export default function App() {
 
   const [stdinInput, setStdinInput] = useState("");
   const [submissionSimSummary, setSubmissionSimSummary] = useState(null);
+  const [complexityData, setComplexityData] = useState(null);
   const [simulation, setSimulation] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
   const [simError, setSimError] = useState(null);
@@ -166,6 +168,7 @@ export default function App() {
     setTurnHistory([]);
     setReport(null);
     setSubmissionSimSummary(null);
+    setComplexityData(null);
     setSimulation(null);
     setSimError(null);
     setError(null);
@@ -175,6 +178,7 @@ export default function App() {
     setSourceCode(newCode);
     setDiagnostics(null);
     setSubmissionSimSummary(null);
+    setComplexityData(null);
     setSimulation(null);
     setSimError(null);
     setError(null);
@@ -225,6 +229,7 @@ export default function App() {
     setTurnHistory([]);
     setReport(null);
     setSubmissionSimSummary(null);
+    setComplexityData(null);
     setSimulation(null);
     setError(null);
   }, []);
@@ -265,6 +270,9 @@ export default function App() {
       if (sub.simulation_summary) {
         setSubmissionSimSummary(sub.simulation_summary);
       }
+      if (sub.complexity_and_optimization) {
+        setComplexityData(sub.complexity_and_optimization);
+      }
       const analyzed = await analyzeSubmission(sub.id);
       setAnalysis(analyzed);
       setAssessmentId(analyzed.assessment_id);
@@ -294,8 +302,14 @@ export default function App() {
       setSimLoading(true);
       setSimError(null);
       try {
-        const simResult = await simulateCode(sourceCode, language, effectiveStdin);
+        const [simResult, optResult] = await Promise.all([
+          simulateCode(sourceCode, language, effectiveStdin),
+          optimizeCode(sourceCode, language, effectiveStdin).catch(() => null),
+        ]);
         setSimulation(simResult);
+        if (optResult) {
+          setComplexityData(optResult);
+        }
         if (simResult.diagnostics) {
           setDiagnostics(simResult.diagnostics);
         }
@@ -372,8 +386,10 @@ export default function App() {
           question_number: activeQuestion.question_number,
           concept: activeQuestion.concept,
           probe_mode: activeQuestion.probe_mode,
+          question: activeQuestion.question,
           answer,
           evaluation_status: res.evaluation_status,
+          updated_uncertainty: res.updated_uncertainty,
           human_review_required: res.human_review_required,
           checking_trace: res.checking_trace || [],
         },
@@ -447,7 +463,7 @@ export default function App() {
             <h1 className="brand-title">ConceptTrace</h1>
             {isEntered && (
               <p className="brand-subtitle">
-                Code Diagnostics · Visual Execution Simulator · Logic Lab
+                Code Diagnostics · Visual Execution Simulator · Auditable Logic Proof
               </p>
             )}
           </div>
@@ -456,16 +472,13 @@ export default function App() {
         {!isEntered && (
           <nav className="landing-nav" aria-label="Page sections">
             <a href="#what" className="landing-nav-link">
-              What
-            </a>
-            <a href="#why" className="landing-nav-link">
-              Why
+              Overview
             </a>
             <a href="#how-it-works" className="landing-nav-link">
               How It Works
             </a>
             <a href="#functions" className="landing-nav-link">
-              Functions
+              Outcomes
             </a>
             <a href="#languages" className="landing-nav-link">
               Languages
@@ -651,6 +664,7 @@ export default function App() {
                 onStartProbe={handleStartProbe}
                 simulation={simulation}
                 simulationSummary={simulation || submissionSimSummary}
+                complexityData={complexityData}
                 simLoading={simLoading}
                 simError={simError}
                 onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
@@ -733,6 +747,14 @@ export default function App() {
                 onReviewEvent={handleReviewEvent}
                 reviewingEventId={reviewingEventId}
                 onBackToStart={handleReset}
+                onJumpToProbe={() => {
+                  if (activeQuestion || assessmentCompleted) {
+                    setActiveView("probe");
+                  } else {
+                    handleStartProbe();
+                  }
+                }}
+                onJumpToAnalyzer={() => setActiveView("studio")}
               />
             )}
           </main>

@@ -258,7 +258,9 @@ export function CodeStructureSummary({ report }) {
           )}
           <StatusBadge
             status="COUNTERFACTUAL"
-            labelOverride={formatJsxValue(report.topic_classification) || "Code Analysis"}
+            labelOverride={
+              formatJsxValue(report.detected_topic || report.topic_classification) || "Code Analysis"
+            }
           />
         </div>
       </div>
@@ -474,6 +476,16 @@ export default function ExecutionSimulator({
               status="COUNTERFACTUAL"
               labelOverride={(simulation?.language || language).toUpperCase()}
             />
+            {(simulation?.code_structure_report?.detected_topic ||
+              simulation?.code_structure_report?.topic_classification) && (
+              <StatusBadge
+                status="CONFIRMED"
+                labelOverride={
+                  simulation.code_structure_report.detected_topic ||
+                  simulation.code_structure_report.topic_classification
+                }
+              />
+            )}
           </div>
 
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
@@ -687,7 +699,31 @@ export default function ExecutionSimulator({
             {/* Bottom Explanation Card */}
             {activeStep && (
               <div className="explanation-card" aria-live="polite">
-                <div className="explanation-title">Explanation</div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "0.45rem",
+                  }}
+                >
+                  <div className="explanation-title">
+                    Line {activeStep.line_number ?? "?"} · Explanation
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                    {activeStep.control_flow_role && (
+                      <span className="badge badge-neutral">
+                        {formatJsxValue(activeStep.control_flow_role)}
+                      </span>
+                    )}
+                    {callFrames.length > 0 && callFrames[callFrames.length - 1]?.label && (
+                      <span className="badge badge-green">
+                        Running: {formatJsxValue(callFrames[callFrames.length - 1].label)}
+                      </span>
+                    )}
+                  </div>
+                </div>
                 <p className="explanation-text">
                   {renderFormattedNote(activeStep.beginner_note || activeStep.explanation || "")}
                 </p>

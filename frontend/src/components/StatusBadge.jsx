@@ -8,6 +8,7 @@ const VARIANT_CONFIG = {
   partially_demonstrated: { cls: "badge-amber", icon: "alert", label: "Partial Mastery" },
   insufficient_evidence: { cls: "badge-amber", icon: "alert", label: "Insufficient Evidence" },
   FOLLOWUP_REQUIRED: { cls: "badge-amber", icon: "alert", label: "Follow-up Required" },
+  PENDING_PROBE: { cls: "badge-amber", icon: "alert", label: "Queued Next" },
   FOLLOWUP_TRACE: { cls: "badge-amber", icon: "alert", label: "FOLLOWUP_TRACE" },
   human_review_required: { cls: "badge-amber", icon: "alert", label: "Human Review" },
   OVERRIDDEN: { cls: "badge-amber", icon: "alert", label: "Overridden" },

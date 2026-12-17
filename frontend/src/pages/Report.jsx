@@ -8,6 +8,8 @@ export default function Report({
   onReviewEvent,
   reviewingEventId,
   onBackToStart,
+  onJumpToProbe,
+  onJumpToAnalyzer,
 }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -27,13 +29,15 @@ export default function Report({
       )}
 
       {loading && !report && (
-        <div className="panel">Loading auditable Evidence Graph report...</div>
+        <div className="panel">Loading auditable Evidence Proof report...</div>
       )}
 
       <EvidenceReport
         report={report}
         onReviewEvent={onReviewEvent}
         reviewingEventId={reviewingEventId}
+        onJumpToProbe={onJumpToProbe}
+        onJumpToAnalyzer={onJumpToAnalyzer}
       />
     </div>
   );

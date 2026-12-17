@@ -182,7 +182,7 @@ def test_benchmark_endpoint_returns_paired_method_comparison(client: TestClient)
     assert resp.status_code == 200
     data = resp.json()
 
-    assert "prototype benchmark" in data["methodology_note"].lower()
+    assert "deterministic benchmark comparison" in data["methodology_note"].lower()
     assert data["metrics"]["hidden_gap_detection"]["method_a_rate"] == 0.0
     assert data["metrics"]["hidden_gap_detection"]["method_b_rate"] == 1.0
     assert data["metrics"]["evidence_traceability"]["method_b_rate"] == 1.0

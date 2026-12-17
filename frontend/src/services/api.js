@@ -165,3 +165,10 @@ export function diagnoseCode(sourceCode, language = "python") {
     body: JSON.stringify({ source_code: sourceCode, language }),
   });
 }
+
+export function optimizeCode(sourceCode, language = "python", stdinInput = "") {
+  return request("/optimize", {
+    method: "POST",
+    body: JSON.stringify({ source_code: sourceCode, language, stdin_input: stdinInput }),
+  });
+}

@@ -3,6 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
+from app.analyzers.code_optimizer import analyze_topic_complexity_and_optimization
 from app.analyzers.comprehensive_diagnostics import run_comprehensive_diagnostics
 from app.analyzers.concept_detector import extract_code_evidence
 from app.analyzers.multilang_analyzer import SUPPORTED_LANGUAGES, analyze_source_code
@@ -13,6 +14,7 @@ from app.models.schemas import (
     AnalyzeSubmissionResponse,
     DiagnosticsRequest,
     EvidenceItemResponse,
+    OptimizeRequest,
     SubmissionCreateRequest,
     SubmissionResponse,
 )
@@ -33,6 +35,15 @@ def diagnose_code(payload: DiagnosticsRequest) -> dict[str, Any]:
     return run_comprehensive_diagnostics(
         source_code=payload.source_code,
         language=payload.language,
+    )
+
+
+@router.post("/optimize")
+def optimize_code(payload: OptimizeRequest) -> dict[str, Any]:
+    return analyze_topic_complexity_and_optimization(
+        source_code=payload.source_code,
+        language=payload.language,
+        stdin_input=payload.stdin_input,
     )
 
 
@@ -80,6 +91,12 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
         "errors_and_hints": sim_result.get("errors_and_hints", []),
     }
 
+    complexity_opt = analyze_topic_complexity_and_optimization(
+        payload.source_code,
+        language=lang,
+        stdin_input=payload.stdin_input,
+    )
+
     created_at = utc_now_iso()
     with get_connection() as conn:
         cursor = conn.execute(
@@ -99,6 +116,7 @@ def create_submission(payload: SubmissionCreateRequest) -> SubmissionResponse:
         created_at=created_at,
         diagnostics=diagnostics,
         simulation_summary=simulation_summary,
+        complexity_and_optimization=complexity_opt,
     )
 
 

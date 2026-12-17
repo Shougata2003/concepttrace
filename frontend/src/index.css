@@ -1845,3 +1845,221 @@ textarea {
   font-size: 0.94rem;
   color: var(--text-primary);
 }
+
+/* SafeMarkdown & Structured Probe Turns */
+.safe-markdown {
+  font-size: 0.94rem;
+  line-height: 1.65;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.safe-markdown > :first-child {
+  margin-top: 0;
+}
+
+.safe-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.safe-markdown h1,
+.safe-markdown h2,
+.safe-markdown h3,
+.safe-markdown h4 {
+  margin: 0.7rem 0 0.35rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.safe-markdown h3 {
+  font-size: 1rem;
+}
+
+.safe-markdown p {
+  margin: 0.45rem 0;
+}
+
+.safe-markdown ul,
+.safe-markdown ol {
+  margin: 0.45rem 0;
+  padding-left: 1.35rem;
+}
+
+.safe-markdown li + li {
+  margin-top: 0.2rem;
+}
+
+.safe-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 0.75rem 0;
+}
+
+.md-code-block {
+  margin: 0.55rem 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-editor);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+.probe-question-box {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border-subtle);
+  font-weight: 600;
+}
+
+.probe-completed-subcard {
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.probe-subcard-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 0.35rem;
+}
+
+.eval-accordion {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  padding: 0.55rem 0.85rem;
+  font-size: 0.86rem;
+}
+
+.eval-accordion > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.eval-plain-list {
+  margin: 0.55rem 0 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--text-secondary);
+}
+
+.eval-tech-trace {
+  margin-top: 0.6rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.eval-tech-trace summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.eval-tech-trace ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.15rem;
+}
+
+/* Evidence Proof Vertical Timeline & Syntax Box */
+.proof-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.proof-step-card {
+  padding: 0.85rem 1rem;
+  border-radius: 9px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.proof-step-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.proof-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid var(--accent-blue);
+  color: var(--accent-blue);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.proof-code-box {
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-editor);
+  color: var(--text-primary);
+  padding: 0.55rem 0;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
+.proof-code-line {
+  display: grid;
+  grid-template-columns: 2.6rem 1fr;
+  padding: 0.04rem 0.7rem;
+  white-space: pre;
+}
+
+.proof-code-lineno {
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.proof-code-content {
+  color: var(--text-primary);
+}
+
+.proof-reasoning-scroll {
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.metric-help-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: help;
+}

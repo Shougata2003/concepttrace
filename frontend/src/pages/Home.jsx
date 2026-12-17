@@ -4,12 +4,178 @@ import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import ExecutionSimulator, { CodeStructureSummary } from "../components/ExecutionSimulator.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { LANGUAGE_MAP } from "../data/languagePresets.js";
+import { tokenizeCodeLines } from "../utils/syntaxHighlighter.js";
 
 function cleanPlainText(text) {
   return typeof text === "string" ? text.replace(/\*\*/g, "") : text;
 }
 
-function ProgramOutputPanel({ diagnostics, simulationSummary, stdinInput }) {
+function HighlightedSnippet({ code, language = "python" }) {
+  const lines = String(code || "").split("\n");
+  const tokenLines = tokenizeCodeLines(code || "", language);
+
+  return (
+    <div className="proof-code-box">
+      {lines.map((line, idx) => {
+        const lineTokens = tokenLines[idx] || [];
+        return (
+          <div key={idx} className="proof-code-line">
+            <span className="proof-code-lineno">{idx + 1}</span>
+            <span className="proof-code-content">
+              {lineTokens.length > 0
+                ? lineTokens.map((tok, tIdx) => (
+                    <span key={tIdx} className={`tok-${tok.type}`}>
+                      {tok.text}
+                    </span>
+                  ))
+                : line || " "}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ComplexityOptimizationPanel({ complexityData, sourceCode, language }) {
+  const [showCompare, setShowCompare] = useState(false);
+  const [copiedOpt, setCopiedOpt] = useState(false);
+
+  if (!complexityData) {
+    return null;
+  }
+
+  const orig = complexityData.original_complexity || {};
+  const opt = complexityData.optimized_suggestion || {};
+  const signals = Array.isArray(complexityData.topic_signals) ? complexityData.topic_signals : [];
+
+  const handleCopyOptimized = async () => {
+    if (!opt.optimized_code) {
+      return;
+    }
+    try {
+      await navigator.clipboard?.writeText(opt.optimized_code);
+      setCopiedOpt(true);
+      window.setTimeout(() => setCopiedOpt(false), 1600);
+    } catch {
+      // Ignore clipboard failures in restricted environments.
+    }
+  };
+
+  return (
+    <div className="evidence-item" style={{ marginTop: "1rem" }} aria-label="Topic, Complexity, and Optimization">
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "0.5rem",
+          marginBottom: "0.65rem",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+          <strong style={{ fontSize: "0.95rem" }}>Complexity &amp; Optimization</strong>
+          {complexityData.detected_topic && (
+            <StatusBadge status="COUNTERFACTUAL" labelOverride={complexityData.detected_topic} />
+          )}
+        </div>
+        {opt.available && (
+          <StatusBadge
+            status={opt.output_verified ? "CONFIRMED" : "COUNTERFACTUAL"}
+            labelOverride={opt.output_verified ? "Output Verified" : "Static Parse Verified"}
+          />
+        )}
+      </div>
+
+      {signals.length > 0 && (
+        <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginBottom: "0.6rem" }}>
+          Signals: {signals.join(" · ")}
+        </div>
+      )}
+
+      <div className="grid-2" style={{ gap: "0.75rem" }}>
+        <div
+          style={{
+            padding: "0.65rem 0.75rem",
+            borderRadius: "8px",
+            background: "var(--bg-panel-alt)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase" }}>
+            Original Complexity (Static Estimate)
+          </div>
+          <div style={{ fontSize: "0.96rem", fontWeight: 700, marginTop: "0.25rem", fontFamily: "var(--font-mono)" }}>
+            Time: {orig.time || "N/A"} · Space: {orig.space || "N/A"}
+          </div>
+          <p style={{ margin: "0.3rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+            {orig.reason || ""}
+          </p>
+        </div>
+
+        <div
+          style={{
+            padding: "0.65rem 0.75rem",
+            borderRadius: "8px",
+            background: "var(--bg-panel-alt)",
+            border: opt.available ? "1px solid var(--accent-green)" : "1px solid var(--border-subtle)",
+          }}
+        >
+          <div style={{ fontSize: "0.76rem", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase" }}>
+            {opt.available ? `Suggested: ${opt.title}` : "Optimization Status"}
+          </div>
+          <div style={{ fontSize: "0.96rem", fontWeight: 700, marginTop: "0.25rem", fontFamily: "var(--font-mono)", color: opt.available ? "var(--accent-green)" : "var(--text-primary)" }}>
+            Time: {opt.time || orig.time || "N/A"} · Space: {opt.space || orig.space || "N/A"}
+          </div>
+          <p style={{ margin: "0.3rem 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+            {opt.explanation || "Already well-structured — no major asymptotic speedup detected."}
+          </p>
+        </div>
+      </div>
+
+      {opt.available && opt.optimized_code && (
+        <div style={{ marginTop: "0.75rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <button
+              type="button"
+              className={`btn ${showCompare ? "btn-primary" : ""}`}
+              onClick={() => setShowCompare((prev) => !prev)}
+            >
+              {showCompare ? "Hide Original vs. Optimized" : "Compare Original vs. Optimized"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleCopyOptimized}
+            >
+              {copiedOpt ? "Copied Optimized Code" : "Copy Optimized Code"}
+            </button>
+          </div>
+
+          {showCompare && (
+            <div className="grid-2" style={{ marginTop: "0.75rem", gap: "0.75rem" }}>
+              <div>
+                <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--text-muted)", marginBottom: "0.3rem" }}>
+                  Original Code ({orig.time} / {orig.space})
+                </div>
+                <HighlightedSnippet code={sourceCode} language={language} />
+              </div>
+              <div>
+                <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--accent-green)", marginBottom: "0.3rem" }}>
+                  Optimized Suggestion ({opt.time} / {opt.space})
+                </div>
+                <HighlightedSnippet code={opt.optimized_code} language={language} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProgramOutputPanel({ diagnostics, simulationSummary, complexityData, stdinInput }) {
   const [copied, setCopied] = useState(false);
 
   const hasIssues = diagnostics && !diagnostics.is_valid;
@@ -75,7 +241,12 @@ function ProgramOutputPanel({ diagnostics, simulationSummary, stdinInput }) {
           marginBottom: "0.55rem",
         }}
       >
-        <strong style={{ fontSize: "0.95rem" }}>Program Output (stdout)</strong>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+          <strong style={{ fontSize: "0.95rem" }}>Program Output (stdout)</strong>
+          {complexityData?.detected_topic && (
+            <StatusBadge status="COUNTERFACTUAL" labelOverride={complexityData.detected_topic} />
+          )}
+        </div>
         <div style={{ display: "flex", gap: "0.45rem", alignItems: "center" }}>
           <StatusBadge status={badgeStatus} labelOverride={badgeLabel} />
           <button
@@ -274,6 +445,7 @@ export default function Home({
   onStartProbe,
   simulation,
   simulationSummary,
+  complexityData,
   simLoading,
   simError,
   onRunSimulation,
@@ -408,7 +580,14 @@ export default function Home({
           <ProgramOutputPanel
             diagnostics={diagnostics}
             simulationSummary={simulationSummary}
+            complexityData={complexityData}
             stdinInput={stdinInput}
+          />
+
+          <ComplexityOptimizationPanel
+            complexityData={complexityData}
+            sourceCode={sourceCode}
+            language={language}
           />
         </section>
       </div>

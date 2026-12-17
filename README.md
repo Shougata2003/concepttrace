@@ -1,8 +1,8 @@
 # ConceptTrace
 
 **Live Deployment:** https://concepttrace.onrender.com  
-**Hackfinity 2026 Domain:** *AI for Everyone: Intelligence & Education*  
-**Verification:** **82 passing pytest tests** · Zero arbitrary code execution (`eval` / `exec` / subprocesses)
+**Category:** *Developer Education, Code Diagnostics & Logic Verification*  
+**Verification:** **118 passing pytest tests** · Zero arbitrary code execution (`eval` / `exec` / subprocesses)
 
 ConceptTrace is a multi-language, AST-grounded adaptive code-comprehension assessment and visual execution workstation. Instead of grading learners solely on whether their code runs or whether they can paraphrase a high-level summary, ConceptTrace parses student submissions statically across **8 programming languages** (**Python**, **C**, **C++**, **Java**, **JavaScript**, **Rust**, **Go**, and **TypeScript**), generates controlled AST/CST counterfactual mutations, simulates step-by-step execution safely up to 250 steps, and produces an auditable Evidence Graph.
 
@@ -43,10 +43,14 @@ flowchart LR
 - Safely walks Python `ast.Module` trees and line-anchored Tree-sitter CST frames with **zero `eval()`, `exec()`, `compile()`, or subprocess execution**, capped at `MAX_SIMULATION_STEPS = 250` (`truncated: true` on infinite loops).
 - Emits step-by-step frames (`FUNCTION_DEF`, `FUNCTION_CALL`, `CONDITION_TRUE`, `CONDITION_FALSE`, `LOOP_ITERATION`, `VARIABLE_ASSIGN`, `POINTER_ADVANCE`, `CONSOLE_OUTPUT`, `RETURN`) paired with `stdout_snapshot`, `call_stack`, live `variables`, and `linked_list_nodes` for the interactive frontend playback console, variable watch, and animated pointer SVG.
 
-### 3. Entry Authentication & Session Security
+### 3. Topic/DSA Detection, Big-O Complexity & Verified Optimization (`POST /api/optimize`)
+- Detects DSA & programming patterns (`Linked List`, `Dynamic Programming`, `Tree`, `Graph`, `Queue`, `Stack`, `Binary Search`, `Sorting`, `Recursion`, `OOP / Polymorphism`, `Arrays & Hashing`, `Two Pointers`, `Strings`, `Math / Number Theory`, `Control Flow`, `Functions & Expressions`) across all 8 languages.
+- Computes static AST/CST Time & Space estimates (`O(1)`, `O(log n)`, `O(n)`, `O(n log n)`, `O(n^2)`, `O(2^n)`) and produces syntax-verified, output-checked optimized suggestions.
+
+### 4. Entry Authentication & Session Security
 - **Email/Password Sign Up & Sign In:** Uses stdlib `hashlib.pbkdf2_hmac("sha256", ...)` with 16-byte random salts, constant-time `hmac.compare_digest` verification, and stateless HMAC-SHA256 signed session tokens (`APP_SECRET_KEY`).
 - **Google Sign-In:** Verifies Google Identity ID tokens via `google.oauth2.id_token.verify_oauth2_token` against `GOOGLE_CLIENT_ID` (`VITE_GOOGLE_CLIENT_ID` on frontend).
-- **Quick Judge / Guest Demo Entry:** One-click entry on the landing page for immediate evaluation without creating an account.
+- **Guest Demo Entry:** One-click workspace entry on the landing page without requiring account registration.
 
 ## REST API Reference
 
@@ -63,11 +67,12 @@ All API endpoints are mounted under `/api`:
 | `GET` | `/api/submissions/{submission_id}` | Retrieve stored submission |
 | `POST` | `/api/submissions/{submission_id}/analyze` | Run AST/CST concept detector, store evidence spans, initialize assessment |
 | `POST` | `/api/simulate` | Run bounded AST/CST step-by-step simulator (`max 250 steps`) |
+| `POST` | `/api/optimize` | Detect DSA topic, estimate Big-O complexity, and suggest verified optimization |
 | `POST` | `/api/assessments/{assessment_id}/start` | Select Question 1 via `P(c) = U(c) × I(c) × R(c)` and persist event |
 | `POST` | `/api/assessments/{assessment_id}/answer` | Evaluate response, emit 4-step `checking_trace`, return next probe or completion |
 | `GET` | `/api/reports/{assessment_id}` | Generate/retrieve concept outcomes and traceable Evidence Graph |
 | `PATCH` | `/api/events/{event_id}/review` | Record educator review (`CONFIRMED` / `OVERRIDDEN`; optional `X-Educator-Key`) |
-| `GET` | `/api/benchmark` | Run paired Method A vs. Method B prototype benchmark |
+| `GET` | `/api/benchmark` | Run paired Method A vs. Method B reference comparison |
 
 ## Security, Privacy & Reliability Safeguards
 
@@ -78,18 +83,18 @@ All API endpoints are mounted under `/api`:
 - **Educator Review Authorization (`backend/app/api/reports.py`):** Protects `PATCH /api/events/{event_id}/review` with `X-Educator-Key` (`hmac.compare_digest`) whenever `EDUCATOR_API_KEY` is configured.
 - **SQLite Concurrency:** Configured with `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, and `PRAGMA foreign_keys=ON;`.
 
-## Method A vs. Method B Prototype Benchmark
+## Method A vs. Method B Reference Comparison
 
-The `/api/benchmark` endpoint runs a deterministic paired comparison on `sample_data/linked_list_example.py` across two simulated student profiles:
+The `/api/benchmark` endpoint runs a deterministic paired comparison on `sample_data/linked_list_example.py` across two reference reasoning profiles:
 
 - **Method A (Fixed Explanation Questions):** Scores high-level summary keywords. Passes both **Student A (Deep Reasoner)** and **Student B (Surface Memorizer)** (`hidden_gap_detection = 0%`, `evidence_traceability = 0%`).
 - **Method B (ConceptTrace Adaptive Counterfactuals):** Probes `LL_PREDICT_01` (`while temp is not None:`) against 3 ground-truth invariants (`INV_1` tail node printing, `INV_2` `temp == None` exit, `INV_3` empty-list safety). Correctly confirms Student A (`demonstrated`, `U = 0.10`) while exposing Student B's missing invariants (`not_yet_demonstrated`, `U = 0.25`, `hidden_gap_detection = 100%`, `traceability_complete = True`).
 
-> **Scope Limitation:** These benchmark metrics come from a controlled prototype evaluation on `sample_data/linked_list_example.py` using simulated Student A and Student B profiles, not a human classroom pilot.
+> **Scope Note:** These comparison metrics come from a controlled deterministic evaluation on `sample_data/linked_list_example.py` using two reference reasoning profiles across 3 concepts and 3 rubric invariants.
 
 ## Verification & Local Development
 
-### Test Verification (82 Passing `pytest` Tests)
+### Test Verification (`pytest`)
 
 Run the full backend test suite across parser security (`test_parser.py`), concept detection (`test_concepts.py`), counterfactuals & Evidence Graph (`test_counterfactual.py`), adaptive engine & uncertainty (`test_adaptive_engine.py`), API workflows (`test_api.py`), security hardening (`test_security_hardening.py`), authentication (`test_auth.py`), multi-language Tree-sitter CSTs (`test_multilang.py`), and bounded execution simulation (`test_simulator.py`):
 

@@ -12,47 +12,47 @@ const SUPPORTED_LANGUAGES = [
   "TypeScript",
 ];
 
-const OVERVIEW_CARDS = [
-  {
-    id: "what",
-    kicker: "What It Is",
-    title: "Multi-Language Code Lab",
-    body: "A browser-based code analyzer and step-by-step execution simulator for students, developers, and educators.",
-  },
-  {
-    id: "why",
-    kicker: "Why Use It",
-    title: "See Beyond Output",
-    body: "Catch syntax and logic bugs early, watch variables change line by line, and verify edge-case behavior.",
-  },
+const PIPELINE_STEPS = [
   {
     id: "how-it-works",
-    kicker: "How It Works",
-    title: "3-Step Workflow",
-    body: "1. Write or paste code → 2. Check Right vs. Wrong diagnostics → 3. Step through visual execution.",
+    kicker: "Step 01",
+    title: "Analyze & Optimize",
+    body: "Paste code to map its AST structure, detect the topic or DSA pattern, inspect Time and Space complexity, and get a cleaner equivalent version.",
+  },
+  {
+    id: "trace-simulate",
+    kicker: "Step 02",
+    title: "Trace & Simulate",
+    body: "Step through every line with clear function-call, loop, condition, and DP state-transition labels.",
+  },
+  {
+    id: "prove-audit",
+    kicker: "Step 03",
+    title: "Prove & Audit",
+    body: "Answer a targeted counterfactual question to generate a plain-English Evidence Proof linked directly to your code lines.",
   },
 ];
 
-const CORE_FUNCTIONS = [
+const OUTCOME_CARDS = [
   {
     num: "01",
-    title: "8-Language Code Diagnostics",
-    body: "Instant static syntax and logic checks across Python, C, C++, Java, JavaScript, Rust, Go, and TypeScript.",
+    title: "Line-Level Diagnostics & Fix Hints",
+    body: "Static syntax, pointer, bounds, and variable checks across 8 languages with direct fix guidance.",
   },
   {
     num: "02",
-    title: "Step-by-Step Visual Simulator",
-    body: "Color-coded line spotlight showing starts, conditions, loops, variable updates, and stdout output.",
+    title: "Verified Proof of Concept Mastery",
+    body: "Every verdict links directly to examined code lines, rubric invariants, and your written reasoning.",
   },
   {
     num: "03",
-    title: "Editable Live Sandbox",
-    body: "Paste, edit, and re-simulate any snippet directly inside the simulator with Play, Next Step, and speed controls.",
+    title: "Big-O Complexity & Optimization",
+    body: "Compare original Time and Space estimates against syntax-verified, output-checked optimization suggestions.",
   },
   {
     num: "04",
-    title: "Logic & Edge-Case Reports",
-    body: "Line-referenced \"What's Right & What's Wrong\" summaries and boundary probes for deep verification.",
+    title: "Gap & Coverage Visibility",
+    body: "See missed edge cases, untested concepts, and exact recommended next steps in one timeline.",
   },
 ];
 
@@ -285,14 +285,14 @@ export default function EntryAuthPage({
 
   return (
     <div className="landing-page">
-      {/* Section 1: Centered Hero */}
-      <section className="landing-hero" aria-labelledby="hero-heading">
+      {/* Section 1: Centered Hero — What Is ConceptTrace? */}
+      <section id="what" className="landing-hero" aria-labelledby="hero-heading">
         <h2 id="hero-heading" className="landing-hero-title">
-          Understand Code Execution, Line by Line
+          Don&apos;t Just Check If Code Runs. Prove You Understand Why.
         </h2>
 
         <p className="landing-hero-subtitle">
-          Write or paste code in 8 languages, inspect instant diagnostics, and visualize every step of execution.
+          Analyze code across 8 languages, optimize Big-O complexity, trace execution line by line, and verify deep logic with auditable proof.
         </p>
 
         <div className="landing-cta-row">
@@ -317,26 +317,29 @@ export default function EntryAuthPage({
         </div>
       </section>
 
-      {/* Section 2: What · Why · How */}
-      <section className="landing-section" aria-label="Platform overview">
+      {/* Section 2: How Does It Work? (3-Step Pipeline) */}
+      <section id="how-it-works" className="landing-section" aria-labelledby="pipeline-heading">
+        <h3 id="pipeline-heading" className="landing-section-heading">
+          How Does It Work?
+        </h3>
         <div className="grid-3">
-          {OVERVIEW_CARDS.map((card) => (
+          {PIPELINE_STEPS.map((card) => (
             <article key={card.id} id={card.id} className="landing-card">
               <span className="landing-card-kicker">{card.kicker}</span>
-              <h3 className="landing-card-title">{card.title}</h3>
+              <h4 className="landing-card-title">{card.title}</h4>
               <p className="landing-card-body">{card.body}</p>
             </article>
           ))}
         </div>
       </section>
 
-      {/* Section 3: Core Functions */}
+      {/* Section 3: What Do You Get? (Outcome Cards) */}
       <section id="functions" className="landing-section" aria-labelledby="functions-heading">
         <h3 id="functions-heading" className="landing-section-heading">
-          Core Functions
+          What Do You Get?
         </h3>
         <div className="grid-4">
-          {CORE_FUNCTIONS.map((feat) => (
+          {OUTCOME_CARDS.map((feat) => (
             <article key={feat.num} className="landing-card">
               <span className="landing-card-kicker">{feat.num}</span>
               <h4 className="landing-card-title">{feat.title}</h4>
@@ -531,10 +534,10 @@ export default function EntryAuthPage({
           <div>
             <h4 className="footer-heading">Platform</h4>
             <ul className="footer-list">
-              <li><a href="#what" className="footer-link">What</a></li>
-              <li><a href="#why" className="footer-link">Why</a></li>
+              <li><a href="#what" className="footer-link">What Is ConceptTrace</a></li>
               <li><a href="#how-it-works" className="footer-link">How It Works</a></li>
-              <li><a href="#functions" className="footer-link">Functions</a></li>
+              <li><a href="#functions" className="footer-link">Outcomes</a></li>
+              <li><a href="#languages" className="footer-link">Languages</a></li>
             </ul>
           </div>
 
@@ -594,7 +597,7 @@ export default function EntryAuthPage({
 
         <div className="footer-bottom">
           <span>© 2026 ConceptTrace</span>
-          <span>Code Diagnostics · Visual Execution Simulator · Logic Lab</span>
+          <span>Code Diagnostics · Visual Execution · Auditable Logic Proof</span>
         </div>
       </footer>
     </div>
