@@ -813,7 +813,12 @@ export default function ExecutionSimulator({
                     )}
                     {callFrames.length > 0 && callFrames[callFrames.length - 1]?.label && (
                       <span className="badge badge-green">
-                        Running: {formatJsxValue(callFrames[callFrames.length - 1].label)}
+                        {activeStep.flow_phase === "TERMINATE" ||
+                        activeStep.control_flow_role === "PROGRAM END"
+                          ? String(callFrames[callFrames.length - 1].label).includes("<script>")
+                            ? "Script completed"
+                            : "Finished"
+                          : `Running: ${formatJsxValue(callFrames[callFrames.length - 1].label)}`}
                       </span>
                     )}
                   </div>

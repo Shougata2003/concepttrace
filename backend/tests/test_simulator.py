@@ -999,3 +999,66 @@ def test_multiline_array_initializers_and_outputs_across_languages() -> None:
     assert cpp_res["status"] == "ok"
     assert cpp_res["errors_and_hints"] == []
     assert cpp_res["final_output"] == "Sorted: 2\n"
+
+
+@pytest.mark.parametrize(
+    "swap_stmt",
+    [
+        "            [arr[j], arr[j + 1]] = [arr[j + 1], arr[j]];\n",
+        "            [arr[j], arr[j + 1]] =\n            [arr[j + 1], arr[j]];\n",
+    ],
+)
+def test_js_bubble_sort_destructuring_swap_and_script_end_label(swap_stmt: str) -> None:
+    js_bubble = (
+        "let arr = [5, 3, 8, 4, 2];\n"
+        "let n = arr.length;\n"
+        "for (let i = 0; i < n - 1; i++) {\n"
+        "    for (let j = 0; j < n - i - 1; j++) {\n"
+        "        if (arr[j] > arr[j + 1]) {\n"
+        f"{swap_stmt}"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        'console.log("Sorted array:", arr);\n'
+    )
+    res = simulate_code_execution(js_bubble, language="javascript")
+    assert res["status"] == "ok"
+    assert res["partial_trace"] is False
+    assert res["errors_and_hints"] == []
+    assert res["final_output"].strip() == "Sorted array: [2, 3, 4, 5, 8]"
+
+    swap_steps = [s for s in res["steps"] if "Swapped `arr[" in s["beginner_note"]]
+    assert swap_steps
+    assert "-> `arr` is now `[3, 5, 8, 4, 2]`." in swap_steps[0]["beginner_note"]
+
+    term_step = res["steps"][-1]
+    assert term_step["flow_phase"] == "TERMINATE"
+    assert term_step["call_frames"][0]["label"] == "<script> finished"
+    assert term_step["stdout_snapshot"] == res["final_output"]
+
+
+def test_go_parallel_swap_and_unsupported_assignment_guard() -> None:
+    go_code = (
+        "package main\n"
+        'import "fmt"\n'
+        "func main() {\n"
+        "    arr := []int{5, 3, 8}\n"
+        "    arr[0], arr[1] = arr[1], arr[0]\n"
+        "    fmt.Println(arr)\n"
+        "}\n"
+    )
+    go_res = simulate_code_execution(go_code, language="go")
+    assert go_res["status"] == "ok"
+    assert go_res["errors_and_hints"] == []
+    assert go_res["final_output"].strip() == "[3, 5, 8]"
+
+    js_bad_assign = (
+        "let x = 1;\n"
+        "unknownObj.nestedProp = 42;\n"
+    )
+    bad_res = simulate_code_execution(js_bad_assign, language="javascript")
+    assert bad_res["partial_trace"] is True
+    assert any(err["title"] == "Unsupported assignment expression" for err in bad_res["errors_and_hints"])
+    for err in bad_res["errors_and_hints"]:
+        assert "`" not in err["message"]
+        assert "`" not in err["fix_hint"]

@@ -2851,6 +2851,7 @@ class _PythonAstSimulator:
                     whats_happening="Program Execution Complete",
                     beginner_note="All reachable statements have finished executing.",
                     whats_not_happening="No more instructions remain to execute.",
+                    call_frames=[{"depth": 0, "label": "<script> finished", "state": "returning"}],
                 )
         except _SimulationLimitReached:
             return
@@ -3944,7 +3945,7 @@ def _simulate_multilang_cst(
 
                 if re.search(r"(?:\+\+|--)$", joined):
                     break
-                if re.search(r"(?:<<|&&|\|\||:=|[+\-*/%=,.?:])$", joined):
+                if re.search(r"(?:<<|>>|&&|\|\||:=|\*\*|\?\?|[+\-*/%=,.?:&|^])$", joined):
                     k += 1
                     continue
                 if k < max_ln:
@@ -3956,6 +3957,87 @@ def _simulate_multilang_cst(
 
             end_stmt = min(k, max_ln)
             return " ".join(chunks), start_ln_1, end_stmt
+
+        def find_top_level_assign_eq(stmt: str) -> tuple[int, str] | None:
+            """Locate a top-level `=` or `:=` outside quotes, delimiters, and relational/arrow ops."""
+            p_dep = 0
+            b_dep = 0
+            c_dep = 0
+            q_ch: str | None = None
+            esc = False
+            i = 0
+            n = len(stmt)
+            while i < n:
+                ch = stmt[i]
+                if esc:
+                    esc = False
+                    i += 1
+                    continue
+                if ch == "\\" and q_ch is not None:
+                    esc = True
+                    i += 1
+                    continue
+                if ch in ('"', "'", "`"):
+                    if q_ch is None:
+                        q_ch = ch
+                    elif q_ch == ch:
+                        q_ch = None
+                    i += 1
+                    continue
+                if q_ch is not None:
+                    i += 1
+                    continue
+                if ch == "(":
+                    p_dep += 1
+                elif ch == ")":
+                    p_dep = max(0, p_dep - 1)
+                elif ch == "[":
+                    b_dep += 1
+                elif ch == "]":
+                    b_dep = max(0, b_dep - 1)
+                elif ch == "{":
+                    c_dep += 1
+                elif ch == "}":
+                    c_dep = max(0, c_dep - 1)
+                elif p_dep == 0 and b_dep == 0 and c_dep == 0:
+                    if stmt[i : i + 2] == ":=":
+                        return i, ":="
+                    if ch == "=":
+                        prev_c = stmt[i - 1] if i > 0 else ""
+                        next_c = stmt[i + 1] if i + 1 < n else ""
+                        if prev_c not in {"=", "!", "<", ">", "+", "-", "*", "/", "%", ":"} and next_c not in {"=", ">"}:
+                            return i, "="
+                i += 1
+            return None
+
+        def parse_parallel_assignment(stmt: str) -> tuple[list[str], list[str], str] | None:
+            """Parse JS/TS `[a, b] = [b, a]` or Go `a, b = b, a` / `a, b := 1, 2`."""
+            body = stmt.strip().rstrip(";").strip()
+            for kw in ("const ", "let ", "var "):
+                if body.startswith(kw):
+                    body = body[len(kw) :].strip()
+                    break
+            eq_info = find_top_level_assign_eq(body)
+            if eq_info is None:
+                return None
+            eq_idx, op_str = eq_info
+            lhs_raw = body[:eq_idx].strip()
+            rhs_raw = body[eq_idx + len(op_str) :].strip()
+            if not lhs_raw or not rhs_raw:
+                return None
+
+            if lhs_raw.startswith("[") and lhs_raw.endswith("]") and rhs_raw.startswith("[") and rhs_raw.endswith("]"):
+                lhs_parts = _split_top_level_args(lhs_raw[1:-1])
+                rhs_parts = _split_top_level_args(rhs_raw[1:-1])
+                if lhs_parts and len(lhs_parts) == len(rhs_parts):
+                    return lhs_parts, rhs_parts, op_str
+                return None
+
+            lhs_parts = _split_top_level_args(lhs_raw)
+            rhs_parts = _split_top_level_args(rhs_raw)
+            if len(lhs_parts) >= 2 and len(lhs_parts) == len(rhs_parts):
+                return lhs_parts, rhs_parts, op_str
+            return None
 
         def exec_range(
             start_ln: int,
@@ -4809,6 +4891,171 @@ def _simulate_multilang_cst(
                         ln = stmt_end + 1
                         continue
 
+                # H0a. Destructuring / parallel swap (`[arr[j], arr[j + 1]] = [arr[j + 1], arr[j]];` or `a, b = b, a`)
+                par_swap = (
+                    parse_parallel_assignment(stripped)
+                    if not stripped.startswith(("if", "else", "for", "while", "switch", "return"))
+                    else None
+                )
+                if par_swap is not None:
+                    lhs_parts, rhs_parts, _par_op = par_swap
+                    try:
+                        # 1. Evaluate all RHS expressions before mutating any LHS target.
+                        rhs_vals = [eval_decl_rhs(r_expr, ln, cur_env, cur_uninit, cur_await) for r_expr in rhs_parts]
+
+                        # 2. Resolve and bounds-check all LHS targets and capture old values first.
+                        resolved_targets: list[dict[str, Any]] = []
+                        for l_expr in lhs_parts:
+                            l_clean = l_expr.strip()
+                            sub_info = extract_subscript_lhs(l_clean)
+                            if sub_info is not None:
+                                arr_name, idx_exprs = sub_info
+                                container: Any = cur_env.get(arr_name)
+                                if not isinstance(container, list):
+                                    raise _SimStaticError(
+                                        "Invalid Array Assignment",
+                                        f"{arr_name} is not an initialized array or list.",
+                                        f"Declare {arr_name} as an array/list before assigning {l_clean}.",
+                                        line=ln,
+                                    )
+                                eval_indices: list[int] = []
+                                for idx_e in idx_exprs:
+                                    idx_v, _ = eval_with_user_calls(idx_e, ln, cur_env, cur_uninit, cur_await)
+                                    if not isinstance(idx_v, int):
+                                        raise _SimStaticError(
+                                            "Invalid Array Index",
+                                            f"Index {idx_e} evaluated to {_format_display_value(idx_v)} instead of an integer.",
+                                            "Use integer indices when writing to array elements.",
+                                            line=ln,
+                                        )
+                                    eval_indices.append(idx_v)
+                                target_list: Any = container
+                                for step_idx in eval_indices[:-1]:
+                                    if step_idx < 0 or step_idx >= len(target_list) or not isinstance(target_list[step_idx], list):
+                                        raise _SimStaticError(
+                                            "Index Out of Bounds",
+                                            f"Index {step_idx} is out of bounds for {arr_name} (length {len(target_list)}).",
+                                            f"Keep indices within 0 to {max(0, len(target_list) - 1)}.",
+                                            line=ln,
+                                        )
+                                    target_list = target_list[step_idx]
+                                last_idx = eval_indices[-1]
+                                if last_idx < 0 or last_idx >= len(target_list):
+                                    raise _SimStaticError(
+                                        "Index Out of Bounds",
+                                        f"Index {last_idx} is out of bounds for {arr_name} (length {len(target_list)}).",
+                                        f"Keep index {last_idx} within 0 to {max(0, len(target_list) - 1)}.",
+                                        line=ln,
+                                    )
+                                idx_br = "".join(f"[{iv}]" for iv in eval_indices)
+                                resolved_targets.append(
+                                    {
+                                        "kind": "subscript",
+                                        "root": arr_name,
+                                        "display": f"{arr_name}{idx_br}",
+                                        "container": container,
+                                        "target_list": target_list,
+                                        "index": last_idx,
+                                        "old_val": target_list[last_idx],
+                                    }
+                                )
+                            elif re.fullmatch(r"[A-Za-z_]\w*", l_clean):
+                                resolved_targets.append(
+                                    {
+                                        "kind": "var",
+                                        "root": l_clean,
+                                        "display": l_clean,
+                                        "old_val": cur_env.get(l_clean, _MissingValue((l_clean,), reason="uninitialized")),
+                                    }
+                                )
+                            else:
+                                raise _SimStaticError(
+                                    "Unsupported assignment expression",
+                                    f"Could not statically parse assignment target on line {ln}: {l_clean}",
+                                    "Use plain variable names or indexed array targets inside destructuring assignments.",
+                                    line=ln,
+                                )
+
+                        # 3. Apply all mutations atomically.
+                        changed_vars_par: list[str] = []
+                        has_sub_target = False
+                        for tgt, new_v in zip(resolved_targets, rhs_vals):
+                            if tgt["kind"] == "subscript":
+                                has_sub_target = True
+                                tgt["target_list"][tgt["index"]] = new_v
+                            else:
+                                cur_env[tgt["root"]] = new_v
+                                cur_uninit.discard(tgt["root"])
+                                cur_await.discard(tgt["root"])
+                                if owner_obj is not None and tgt["root"] in owner_obj.fields:
+                                    owner_obj.fields[tgt["root"]] = new_v
+                            if tgt["root"] not in changed_vars_par:
+                                changed_vars_par.append(tgt["root"])
+
+                        if len(resolved_targets) == 2:
+                            t0, t1 = resolved_targets[0], resolved_targets[1]
+                            o0 = _format_display_value(t0["old_val"], for_var=True)
+                            o1 = _format_display_value(t1["old_val"], for_var=True)
+                            if t0["kind"] == "subscript" and t1["kind"] == "subscript" and t0["root"] == t1["root"]:
+                                arr_r = t0["root"]
+                                arr_now = _format_display_value(cur_env[arr_r], for_var=True)
+                                b_note = f"Swapped `{t0['display']}` (`{o0}`) and `{t1['display']}` (`{o1}`) -> `{arr_r}` is now `{arr_now}`."
+                                tl_det = f"swap {t0['display']} <-> {t1['display']}"
+                                wh_h = f"Swapping `{t0['display']}` and `{t1['display']}`"
+                            else:
+                                n0 = _format_display_value(rhs_vals[0], for_var=True)
+                                n1 = _format_display_value(rhs_vals[1], for_var=True)
+                                b_note = f"Assigned `{t0['display']}` = `{n0}` and `{t1['display']}` = `{n1}` simultaneously."
+                                tl_det = f"{t0['display']}, {t1['display']} = ..."
+                                wh_h = f"Parallel Swap / Assign `{t0['display']}`, `{t1['display']}`"
+                        else:
+                            tgt_summary = ", ".join(f"`{t['display']}`" for t in resolved_targets)
+                            b_note = f"Destructured {len(resolved_targets)} values into {tgt_summary} simultaneously."
+                            tl_det = ", ".join(t["display"] for t in resolved_targets[:3])
+                            wh_h = f"Destructuring Assignment ({len(resolved_targets)} targets)"
+
+                        add_step(
+                            ln,
+                            "DS_UPDATE" if has_sub_target else "VARIABLE_ASSIGN",
+                            b_note,
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
+                            call_stack,
+                            [],
+                            end_line=stmt_end,
+                            flow_phase="BODY_EXECUTE",
+                            flow_badge="SWAP" if len(resolved_targets) == 2 else "ASSIGN",
+                            timeline_tag="DS Update" if has_sub_target else "Assign",
+                            timeline_detail=tl_det,
+                            jump_summary=f"{wh_h} at Line {ln}",
+                            whats_happening=wh_h,
+                            beginner_note=b_note,
+                            whats_not_happening="RHS expressions were all read before updating LHS targets.",
+                            changed_variables=changed_vars_par,
+                            call_frames=snapshot_frames(),
+                        )
+                        ln = stmt_end + 1
+                        continue
+                    except _SimStaticError as err:
+                        partial_trace = True
+                        add_step(
+                            ln,
+                            "STEP_ERROR",
+                            err.message,
+                            snapshot_vars(cur_env, cur_uninit, cur_await),
+                            call_stack,
+                            [],
+                            end_line=stmt_end,
+                            flow_phase="TERMINATE",
+                            flow_badge="ERR",
+                            jump_summary=f"Stopped at Line {ln}: {err.title}",
+                            whats_happening=err.title,
+                            beginner_note=err.message,
+                            whats_not_happening="Subsequent statements do not run after an error.",
+                            step_error=err.to_dict(),
+                            call_frames=snapshot_frames(),
+                        )
+                        return True, None
+
                 # H0. Subscript increments / compound writes / element mutations (`arr[j] = ...;`)
                 sub_inc_m = re.match(
                     r"^\s*(?:([A-Za-z_]\w*(?:\s*\[[^\]]+\])+)\s*(\+\+|--)|(\+\+|--)\s*([A-Za-z_]\w*(?:\s*\[[^\]]+\])+))\s*;?\s*$",
@@ -5062,6 +5309,42 @@ def _simulate_multilang_cst(
                         changed_variables=[var_name],
                         call_frames=snapshot_frames(),
                     )
+                    ln = stmt_end + 1
+                    continue
+
+                if (
+                    not stripped.startswith(("if", "else", "for", "while", "switch", "return", "class", "struct", "interface", "function", "fn", "def", "func"))
+                    and (
+                        find_top_level_assign_eq(stripped) is not None
+                        or re.search(r"(?:\+=|-=|\*=|/=)", stripped)
+                    )
+                ):
+                    partial_trace = True
+                    err_assign = _SimStaticError(
+                        "Unsupported assignment expression",
+                        f"Could not statically parse or apply assignment on line {ln}: {stripped}",
+                        "Use standard variable declarations, array index updates, or destructuring swaps.",
+                        line=ln,
+                    )
+                    add_step(
+                        ln,
+                        "STEP_ERROR",
+                        err_assign.message,
+                        snapshot_vars(cur_env, cur_uninit, cur_await),
+                        call_stack,
+                        [],
+                        end_line=stmt_end,
+                        flow_phase="BODY_EXECUTE",
+                        flow_badge="ERR",
+                        jump_summary=f"Unsupported assignment at Line {ln}",
+                        whats_happening=err_assign.title,
+                        beginner_note=err_assign.message,
+                        whats_not_happening="Skipped assignment because this statement syntax is not statically modeled.",
+                        step_error=err_assign.to_dict(),
+                        call_frames=snapshot_frames(),
+                    )
+                    ln = stmt_end + 1
+                    continue
                 ln = stmt_end + 1
             return False, None
 
@@ -5148,6 +5431,7 @@ def _simulate_multilang_cst(
             )
 
         if steps and steps[-1]["flow_phase"] != "TERMINATE":
+            is_top_script = main_fn is None and has_top_level_exec
             if main_return_line is not None:
                 term_line = main_return_line
             elif main_fn is not None:
@@ -5160,6 +5444,7 @@ def _simulate_multilang_cst(
             term_vars = snapshot_vars(top_env, top_uninit, top_await)
             if not term_vars and steps:
                 term_vars = dict(steps[-1]["variables"])
+            end_frame_lbl = "<script> finished" if is_top_script else f"{func_name}() finished"
             add_step(
                 term_line,
                 "RETURN",
@@ -5174,10 +5459,14 @@ def _simulate_multilang_cst(
                 beginner_note=(
                     "Trace reached the end, though exact input-dependent outputs wait on Program Input (`stdin`)."
                     if needs_input
-                    else "Execution reached the end of the program cleanly and exited."
+                    else (
+                        "Script finished executing all top-level statements cleanly."
+                        if is_top_script
+                        else "Execution reached the end of the program cleanly and exited."
+                    )
                 ),
                 whats_not_happening="No further statements remain to execute.",
-                call_frames=[{"depth": 0, "label": f"{func_name}() finished", "state": "returning"}],
+                call_frames=[{"depth": 0, "label": end_frame_lbl, "state": "returning"}],
             )
 
     _finalize_next_lines(steps)
