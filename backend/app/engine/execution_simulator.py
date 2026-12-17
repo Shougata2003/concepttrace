@@ -8,18 +8,6 @@ MAX_SIMULATION_STEPS: Final[int] = 250
 MAX_INTERNAL_OPS: Final[int] = 2500
 MAX_SIM_CALL_DEPTH: Final[int] = 25
 MAX_RECURSION_TRACE_DEPTH: Final[int] = 12
-SIMULATION_SUPPORTED_LANGUAGES: Final[frozenset[str]] = frozenset({"python"})
-
-_LANG_DISPLAY_NAMES: Final[dict[str, str]] = {
-    "python": "Python",
-    "c": "C",
-    "cpp": "C++",
-    "java": "Java",
-    "javascript": "JavaScript",
-    "rust": "Rust",
-    "go": "Go",
-    "typescript": "TypeScript",
-}
 
 _PROCESS_META: Final[dict[str, tuple[str, str]]] = {
     "PREPROCESSOR": ("Library / Import", "purple"),
@@ -85,10 +73,6 @@ class _SimStaticError(ValueError):
             "message": self.message.replace("`", ""),
             "fix_hint": self.fix_hint.replace("`", ""),
         }
-
-
-class _SimUnsupportedError(_SimStaticError):
-    """Raised when a Python construct is outside bounded static AST execution."""
 
 
 class _MissingValue:
@@ -1568,7 +1552,6 @@ class _PythonAstSimulator:
         self.truncated = False
         self.incomplete_output = False
         self.partial_trace = False
-        self.has_runtime_error = False
         self.last_term_line: int | None = None
         self.ops_count = 0
         self.next_obj_id = 1
@@ -1576,7 +1559,6 @@ class _PythonAstSimulator:
         self.call_stack: list[str] = ["<module>"]
         self.call_frame_stack: list[dict[str, Any]] = []
         self.active_fn_names: list[str] = []
-        self.called_fn_names: list[str] = []
         self.stdin_lines: list[str] = stdin_input.splitlines() if stdin_input else []
         self.stdin_idx = 0
         self.needs_input = False
@@ -1817,12 +1799,7 @@ class _PythonAstSimulator:
                     f"Check `is not None` before accessing `.{node.attr}`.",
                     line=node.lineno,
                 )
-            raise _SimUnsupportedError(
-                "Unsupported Python Attribute",
-                f"Attribute access '.{node.attr}' on line {node.lineno} is not supported in bounded Python tracing.",
-                "Use standard objects, Node attributes, or lists defined directly in your code.",
-                line=node.lineno,
-            )
+            raise ValueError(f"Unsupported attribute access '.{node.attr}' at line {node.lineno}.")
         if isinstance(node, ast.Subscript):
             target = self._eval_expr(node.value, env)
             if isinstance(node.slice, ast.Slice):
@@ -1889,12 +1866,7 @@ class _PythonAstSimulator:
         if isinstance(node, ast.IfExp):
             cond = self._eval_expr(node.test, env)
             return self._eval_expr(node.body if cond else node.orelse, env)
-        raise _SimUnsupportedError(
-            "Unsupported Python Expression",
-            f"Expression '{type(node).__name__}' on line {node.lineno} is outside bounded static tracing.",
-            "Replace comprehensions, lambdas, or dynamic expressions with explicit loops or named variables.",
-            line=node.lineno,
-        )
+        raise ValueError(f"Unsupported expression '{type(node).__name__}' at line {node.lineno}.")
 
     @staticmethod
     def _apply_binop(op: ast.operator, left: Any, right: Any, line: int | None = None) -> Any:
@@ -1916,31 +1888,7 @@ class _PythonAstSimulator:
             if right == 0:
                 raise _SimStaticError("Modulo by Zero", "Modulo by 0 at runtime.", "Ensure divisor is non-zero.", line=line)
             return left % right
-        if isinstance(op, ast.Pow):
-            if isinstance(right, (int, float)) and abs(right) > 64:
-                raise _SimStaticError(
-                    "Exponent Limit Exceeded",
-                    f"Exponent {right} exceeds bounded static trace limit (max 64).",
-                    "Use a smaller exponent for bounded simulation.",
-                    line=line,
-                )
-            return left**right
-        if isinstance(op, ast.BitAnd):
-            return left & right
-        if isinstance(op, ast.BitOr):
-            return left | right
-        if isinstance(op, ast.BitXor):
-            return left ^ right
-        if isinstance(op, ast.LShift):
-            return left << right
-        if isinstance(op, ast.RShift):
-            return left >> right
-        raise _SimUnsupportedError(
-            "Unsupported Operator",
-            f"Binary operator '{type(op).__name__}' on line {line or 1} is outside bounded static tracing.",
-            "Use standard arithmetic (+, -, *, /, //, %, **) or bitwise integer operators.",
-            line=line,
-        )
+        raise ValueError(f"Unsupported binary operator {type(op).__name__}.")
 
     @staticmethod
     def _apply_cmp(op: ast.cmpop, left: Any, right: Any) -> bool:
@@ -1964,11 +1912,7 @@ class _PythonAstSimulator:
             return left in right
         if isinstance(op, ast.NotIn):
             return left not in right
-        raise _SimUnsupportedError(
-            "Unsupported Comparison",
-            f"Comparison operator '{type(op).__name__}' is outside bounded static tracing.",
-            "Use standard comparisons (==, !=, <, <=, >, >=, is, in).",
-        )
+        raise ValueError(f"Unsupported comparison {type(op).__name__}.")
 
     def _eval_call(self, node: ast.Call, env: dict[str, Any]) -> Any:
         if isinstance(node.func, ast.Attribute):
@@ -2021,20 +1965,10 @@ class _PythonAstSimulator:
                     return popped
             if isinstance(owner_val, str) and attr == "join" and len(args) == 1:
                 return owner_val.join(_format_display_value(x) for x in args[0])
-            raise _SimUnsupportedError(
-                "Unsupported Python Call",
-                f"Method call '.{attr}()' on line {node.lineno} is outside bounded static tracing.",
-                "Use core list methods (sort, append, pop), string join, or functions defined directly in your code.",
-                line=node.lineno,
-            )
+            raise ValueError(f"Unsupported call target at line {node.lineno}.")
 
         if not isinstance(node.func, ast.Name):
-            raise _SimUnsupportedError(
-                "Unsupported Python Call",
-                f"Call target on line {node.lineno} cannot be traced statically.",
-                "Invoke a named function or supported built-in directly.",
-                line=node.lineno,
-            )
+            raise ValueError(f"Unsupported call target at line {node.lineno}.")
         fn_name = node.func.id
 
         if fn_name == "input":
@@ -2136,32 +2070,10 @@ class _PythonAstSimulator:
         if fn_name == "bool":
             return bool(args[0])
         if fn_name == "min":
-            if node.keywords:
-                raise _SimUnsupportedError(
-                    "Unsupported Built-in Keyword Argument",
-                    f"Keyword arguments in min() on line {node.lineno} are outside bounded static tracing.",
-                    "Call min() directly with values or a list without key= callbacks.",
-                    line=node.lineno,
-                )
             return min(*args) if len(args) > 1 else min(args[0])
         if fn_name == "max":
-            if node.keywords:
-                raise _SimUnsupportedError(
-                    "Unsupported Built-in Keyword Argument",
-                    f"Keyword arguments in max() on line {node.lineno} are outside bounded static tracing.",
-                    "Call max() directly with values or a list without key= callbacks.",
-                    line=node.lineno,
-                )
             return max(*args) if len(args) > 1 else max(args[0])
         if fn_name == "sorted":
-            unknown_kw = [kw.arg for kw in node.keywords if kw.arg != "reverse"]
-            if unknown_kw:
-                raise _SimUnsupportedError(
-                    "Unsupported Built-in Keyword Argument",
-                    f"Keyword argument '{unknown_kw[0]}' in sorted() on line {node.lineno} is not supported statically.",
-                    "Use sorted(items) or sorted(items, reverse=True) without custom key= functions.",
-                    line=node.lineno,
-                )
             rev_kw = next((kw for kw in node.keywords if kw.arg == "reverse"), None)
             rev = bool(self._eval_expr(rev_kw.value, env)) if rev_kw else False
             return sorted(args[0], reverse=rev)
@@ -2177,10 +2089,10 @@ class _PythonAstSimulator:
                 call_line=node.lineno,
                 emit_call=True,
             )
-        raise _SimUnsupportedError(
-            "Unsupported Python Function",
-            f"Function '{fn_name}' on line {node.lineno} is not defined in this snippet or supported built-ins.",
-            f"Define '{fn_name}' directly in your code before calling it.",
+        raise _SimStaticError(
+            "Unknown Function",
+            f"Unknown callable '{fn_name}' at line {node.lineno}.",
+            f"Define '{fn_name}' before calling it or check for a typo.",
             line=node.lineno,
         )
 
@@ -2193,12 +2105,7 @@ class _PythonAstSimulator:
         emit_call: bool = True,
     ) -> Any:
         if len(self.call_stack) >= MAX_SIM_CALL_DEPTH:
-            raise _SimStaticError(
-                "Call Stack Limit Exceeded",
-                f"Maximum simulated call stack depth ({MAX_SIM_CALL_DEPTH}) exceeded at line {call_line}.",
-                "Check base conditions or reduce nested call depth.",
-                line=call_line,
-            )
+            raise ValueError("Maximum simulated call stack depth exceeded.")
 
         local_env: dict[str, Any] = dict(closure_env)
         param_names = [arg.arg for arg in func_node.args.args]
@@ -2225,7 +2132,6 @@ class _PythonAstSimulator:
         compact_call = f"{func_node.name}({compact_args})"
         self.call_stack.append(frame_label)
         self.active_fn_names.append(func_node.name)
-        self.called_fn_names.append(func_node.name)
         if emit_call:
             self.call_frame_stack.append(
                 {
@@ -2287,12 +2193,7 @@ class _PythonAstSimulator:
             return False, target.id, [target.id]
         if isinstance(target, (ast.Tuple, ast.List)):
             if not isinstance(value, (tuple, list)) or len(target.elts) != len(value):
-                raise _SimStaticError(
-                    "Unpacking Mismatch",
-                    f"Cannot unpack value into {len(target.elts)} target(s) at line {target.lineno}.",
-                    "Ensure both sides of the assignment have the same number of elements.",
-                    line=target.lineno,
-                )
+                raise ValueError("Unpacking assignment length mismatch.")
             labels: list[str] = []
             changed: list[str] = []
             for sub_target, sub_val in zip(target.elts, value):
@@ -2326,20 +2227,10 @@ class _PythonAstSimulator:
         if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
             owner = env.get(target.value.id, self.globals.get(target.value.id))
             if not isinstance(owner, _SimInstance):
-                raise _SimUnsupportedError(
-                    "Unsupported Assignment Target",
-                    f"Cannot assign attribute '.{target.attr}' on non-instance at line {target.lineno}.",
-                    "Assign attributes only on instances of classes defined in your code.",
-                    line=target.lineno,
-                )
+                raise ValueError(f"Cannot assign attribute '.{target.attr}' on non-instance.")
             owner.attrs[target.attr] = value
             return True, f"{target.value.id}.{target.attr}", [target.value.id]
-        raise _SimUnsupportedError(
-            "Unsupported Assignment Target",
-            f"Assignment target '{type(target).__name__}' on line {target.lineno} is outside bounded static tracing.",
-            "Assign directly to variables, tuple elements, list indices, or object attributes.",
-            line=target.lineno,
-        )
+        raise ValueError("Unsupported assignment target.")
 
     @staticmethod
     def _is_pointer_advance(target: ast.expr, value_node: ast.expr) -> bool:
@@ -2354,16 +2245,7 @@ class _PythonAstSimulator:
     def _exec_stmt(self, stmt: ast.stmt, env: dict[str, Any]) -> None:
         self._bump_op()
         if isinstance(stmt, ast.Import):
-            mod_list = [alias.name for alias in stmt.names]
-            non_typing = [m for m in mod_list if m not in {"typing", "__future__"}]
-            if non_typing:
-                raise _SimUnsupportedError(
-                    "External Import Not Traced",
-                    f"External module import '{', '.join(non_typing)}' on line {stmt.lineno} cannot execute in bounded static mode.",
-                    "Keep algorithms self-contained using Python built-ins (range, len, min, max, sum, abs, print, input) for full tracing.",
-                    line=stmt.lineno,
-                )
-            mod_names = ", ".join(mod_list)
+            mod_names = ", ".join(alias.name for alias in stmt.names)
             self._emit(
                 stmt.lineno,
                 "PREPROCESSOR",
@@ -2375,7 +2257,7 @@ class _PythonAstSimulator:
                 timeline_detail=f"Import: {mod_names}",
                 jump_summary=f"Import: {mod_names} at Line {stmt.lineno}",
                 whats_happening=f"Importing `{mod_names}`",
-                beginner_note=f"Makes type annotations from `{mod_names}` available in this module.",
+                beginner_note=f"Makes symbols from `{mod_names}` available in this module.",
                 whats_not_happening="Does not execute functions or print anything yet.",
                 call_frames=[{"depth": 0, "label": f"Import: {mod_names}", "state": "active"}],
             )
@@ -2384,13 +2266,6 @@ class _PythonAstSimulator:
         if isinstance(stmt, ast.ImportFrom):
             mod = stmt.module or ""
             names = ", ".join(alias.name for alias in stmt.names)
-            if mod not in {"typing", "__future__"}:
-                raise _SimUnsupportedError(
-                    "External Import Not Traced",
-                    f"Import 'from {mod} import {names}' on line {stmt.lineno} cannot execute in bounded static mode.",
-                    "Keep algorithms self-contained using Python built-ins (range, len, min, max, sum, abs, print, input) for full tracing.",
-                    line=stmt.lineno,
-                )
             imp_lbl = f"From {mod} import {names}" if mod else f"Import: {names}"
             self._emit(
                 stmt.lineno,
@@ -2403,32 +2278,18 @@ class _PythonAstSimulator:
                 timeline_detail=imp_lbl,
                 jump_summary=f"{imp_lbl} at Line {stmt.lineno}",
                 whats_happening=imp_lbl,
-                beginner_note=f"Imports type annotations `{names}` from `{mod}` into scope.",
+                beginner_note=f"Imports `{names}` from `{mod}` into scope.",
                 whats_not_happening="Does not execute functions or print anything yet.",
                 call_frames=[{"depth": 0, "label": imp_lbl, "state": "active"}],
             )
             return
 
         if isinstance(stmt, ast.ClassDef):
-            if stmt.decorator_list:
-                raise _SimUnsupportedError(
-                    "Unsupported Decorator",
-                    f"Class decorator on '{stmt.name}' (line {stmt.lineno}) is outside bounded static tracing.",
-                    "Remove decorators or define plain Python classes directly.",
-                    line=stmt.lineno,
-                )
             methods = {item.name: item for item in stmt.body if isinstance(item, ast.FunctionDef)}
             env[stmt.name] = _SimClass(stmt.name, methods)
             return
 
         if isinstance(stmt, ast.FunctionDef):
-            if stmt.decorator_list:
-                raise _SimUnsupportedError(
-                    "Unsupported Decorator",
-                    f"Decorator on function '{stmt.name}' (line {stmt.lineno}) is outside bounded static tracing.",
-                    "Remove decorators (such as @lru_cache) or inline helper logic for step-by-step tracing.",
-                    line=stmt.lineno,
-                )
             env[stmt.name] = _SimFunction(stmt, env)
             self._emit(
                 stmt.lineno,
@@ -2620,13 +2481,6 @@ class _PythonAstSimulator:
             return
 
         if isinstance(stmt, ast.While):
-            if stmt.orelse:
-                raise _SimUnsupportedError(
-                    "Unsupported Loop Else",
-                    f"`while ... else` on line {stmt.lineno} is outside bounded static tracing.",
-                    "Move the loop-exit check to an explicit `if` statement after the loop.",
-                    line=stmt.lineno,
-                )
             cond_src = ast.unparse(stmt.test)
             iteration = 0
             while True:
@@ -2707,13 +2561,6 @@ class _PythonAstSimulator:
             return
 
         if isinstance(stmt, ast.For):
-            if stmt.orelse:
-                raise _SimUnsupportedError(
-                    "Unsupported Loop Else",
-                    f"`for ... else` on line {stmt.lineno} is outside bounded static tracing.",
-                    "Use a boolean flag variable and an `if` statement after the loop.",
-                    line=stmt.lineno,
-                )
             iterable = self._eval_expr(stmt.iter, env)
             target_name = stmt.target.id if isinstance(stmt.target, ast.Name) else "item"
             iter_src = f"{target_name} in {ast.unparse(stmt.iter)}"
@@ -2938,13 +2785,6 @@ class _PythonAstSimulator:
         if isinstance(stmt, ast.Pass):
             return
 
-        raise _SimUnsupportedError(
-            "Unsupported Python Statement",
-            f"Statement '{type(stmt).__name__}' on line {stmt.lineno} is outside bounded static tracing.",
-            "Rewrite this construct using standard assignments, loops, conditionals, or functions.",
-            line=stmt.lineno,
-        )
-
     def _run_default_demo_call_if_needed(self, tree: ast.Module) -> None:
         has_top_level_exec = any(
             not isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.Import, ast.ImportFrom))
@@ -3000,46 +2840,22 @@ class _PythonAstSimulator:
                 last_line = self.steps[-1]["line_number"]
                 if tree.body and not isinstance(tree.body[-1], (ast.ClassDef, ast.FunctionDef, ast.For, ast.While)):
                     last_line = tree.body[-1].end_lineno or last_line
-                finished_lbl = "main() finished" if "main" in self.called_fn_names else "Script finished"
                 self._emit(
                     last_line,
                     "RETURN",
-                    f"{finished_lbl}.",
+                    "Program execution completed cleanly.",
                     self.globals,
                     flow_phase="TERMINATE",
                     flow_badge="END",
-                    jump_summary=f"{finished_lbl} -> End of trace",
+                    jump_summary="Program finished -> End of trace",
                     whats_happening="Program Execution Complete",
-                    beginner_note=(
-                        "All statements in `main()` finished executing cleanly."
-                        if "main" in self.called_fn_names
-                        else "Script finished executing all reachable top-level statements cleanly."
-                    ),
+                    beginner_note="All reachable statements have finished executing.",
                     whats_not_happening="No more instructions remain to execute.",
-                    call_frames=[{"depth": 0, "label": finished_lbl, "state": "returning"}],
+                    call_frames=[{"depth": 0, "label": "<script> finished", "state": "returning"}],
                 )
         except _SimulationLimitReached:
             return
-        except _SimUnsupportedError as err:
-            self.partial_trace = True
-            err_line = err.line or (self.steps[-1]["line_number"] if self.steps else 1)
-            self._emit(
-                err_line,
-                "STEP_ERROR",
-                err.message,
-                self.globals,
-                flow_phase="TERMINATE",
-                flow_badge="PARTIAL",
-                timeline_tag="Partial Trace",
-                timeline_detail=err.title,
-                jump_summary=f"Stopped at Line {err_line} ({err.title})",
-                whats_happening=err.title,
-                beginner_note=err.message,
-                whats_not_happening="Remaining lines were not traced because this construct is outside bounded static simulation.",
-                step_error=err.to_dict(),
-            )
         except _SimStaticError as err:
-            self.has_runtime_error = True
             err_line = err.line or (self.steps[-1]["line_number"] if self.steps else 1)
             self._emit(
                 err_line,
@@ -3053,29 +2869,6 @@ class _PythonAstSimulator:
                 beginner_note=err.message,
                 whats_not_happening="Subsequent lines do not execute after an error.",
                 step_error=err.to_dict(),
-            )
-        except ValueError as err:
-            self.partial_trace = True
-            err_line = self.steps[-1]["line_number"] if self.steps else 1
-            msg = str(err).replace("`", "")
-            self._emit(
-                err_line,
-                "STEP_ERROR",
-                msg,
-                self.globals,
-                flow_phase="TERMINATE",
-                flow_badge="PARTIAL",
-                timeline_tag="Partial Trace",
-                timeline_detail="Partial Trace",
-                jump_summary=f"Stopped at Line {err_line} (Partial Trace)",
-                whats_happening="Partial Trace",
-                beginner_note=msg,
-                whats_not_happening="Remaining lines were not traced after an unsupported expression.",
-                step_error={
-                    "title": "Partial Trace",
-                    "message": msg,
-                    "fix_hint": "Simplify this expression to core Python constructs for full tracing.",
-                },
             )
 
 
@@ -5699,22 +5492,16 @@ def simulate_code_execution(
     language: str = "python",
     stdin_input: str = "",
 ) -> dict[str, Any]:
-    """Run deterministic Python AST execution tracing, or static-only analysis for non-Python languages."""
+    """Run a deterministic, bounded AST/CST step-by-step simulation with zero code execution."""
     lang = language.strip().lower()
-    exec_supported = lang in SIMULATION_SUPPORTED_LANGUAGES
-    supported_exec_langs = sorted(SIMULATION_SUPPORTED_LANGUAGES)
     analysis = analyze_source_code(source_code, language=lang)
     if analysis["status"] != "ok" or analysis["tree"] is None:
         return {
             "status": "error",
-            "execution_supported": exec_supported,
-            "supported_execution_languages": supported_exec_langs,
             "language": lang,
-            "status_message": analysis["message"],
             "message": analysis["message"],
             "line": analysis["line"],
             "final_output": "",
-            "stdout_snapshot": "",
             "total_steps": 0,
             "truncated": False,
             "incomplete_output": False,
@@ -5724,72 +5511,25 @@ def simulate_code_execution(
             "stdin_used": stdin_input,
             "errors_and_hints": [],
             "steps": [],
-            "detected_topic": None,
             "code_structure_report": None,
         }
 
-    if not exec_supported:
-        report = extract_multilang_evidence(source_code, language=lang)
-        if report["status"] != "ok":
-            return {
-                "status": "error",
-                "execution_supported": False,
-                "supported_execution_languages": supported_exec_langs,
-                "language": lang,
-                "status_message": report["message"],
-                "message": report["message"],
-                "line": report["line"],
-                "final_output": "",
-                "stdout_snapshot": "",
-                "total_steps": 0,
-                "truncated": False,
-                "incomplete_output": False,
-                "partial_trace": False,
-                "needs_input": False,
-                "input_prompts": [],
-                "stdin_used": stdin_input,
-                "errors_and_hints": [],
-                "steps": [],
-                "detected_topic": None,
-                "code_structure_report": None,
-            }
+    if lang != "python":
+        res = _simulate_multilang_cst(source_code, lang, stdin_input=stdin_input)
+        if res.get("code_structure_report") is not None:
+            from app.analyzers.code_optimizer import _detect_topic_signals
 
-        structure_report = _build_multilang_structure_report(source_code, lang, report["evidence"])
-        from app.analyzers.code_optimizer import _detect_topic_signals
-
-        topic_name, _, _ = _detect_topic_signals(
-            source_code,
-            lang,
-            loops_count=len(structure_report.get("loops", [])),
-            has_recursion=structure_report.get("topic_classification") == "Recursion",
-            has_oop=structure_report.get("topic_classification") == "OOP & Polymorphism",
-            has_linked_list=structure_report.get("topic_classification") == "Linked List Traversal",
-        )
-        structure_report["detected_topic"] = topic_name
-        lang_label = _LANG_DISPLAY_NAMES.get(lang, lang.capitalize())
-        return {
-            "status": "static_only",
-            "execution_supported": False,
-            "supported_execution_languages": supported_exec_langs,
-            "language": lang,
-            "status_message": (
-                f"Static analysis, Big-O complexity, optimization, and logic probes are available for {lang_label}. "
-                "Step-by-step execution and console output tracing are scoped to Python."
-            ),
-            "final_output": "",
-            "stdout_snapshot": "",
-            "total_steps": 0,
-            "truncated": False,
-            "incomplete_output": False,
-            "partial_trace": False,
-            "needs_input": False,
-            "input_prompts": [],
-            "stdin_used": stdin_input,
-            "errors_and_hints": [],
-            "steps": [],
-            "detected_topic": topic_name,
-            "code_structure_report": structure_report,
-        }
+            rep = res["code_structure_report"]
+            topic_name, _, _ = _detect_topic_signals(
+                source_code,
+                lang,
+                loops_count=len(rep.get("loops", [])),
+                has_recursion=rep.get("topic_classification") == "Recursion",
+                has_oop=rep.get("topic_classification") == "OOP & Polymorphism",
+                has_linked_list=rep.get("topic_classification") == "Linked List Traversal",
+            )
+            rep["detected_topic"] = topic_name
+        return res
 
     tree: ast.Module = analysis["tree"]
     structure_report = _extract_python_structure_report(tree, analysis["lines"])
@@ -5809,17 +5549,12 @@ def simulate_code_execution(
         simulator.run(tree)
     except ValueError as exc:
         _finalize_next_lines(simulator.steps)
-        stdout_text = "".join(simulator.stdout_chunks)
         return {
             "status": "error",
-            "execution_supported": True,
-            "supported_execution_languages": supported_exec_langs,
             "language": "python",
-            "status_message": str(exc),
             "message": str(exc),
             "line": None,
-            "final_output": stdout_text,
-            "stdout_snapshot": stdout_text,
+            "final_output": "".join(simulator.stdout_chunks),
             "total_steps": len(simulator.steps),
             "truncated": simulator.truncated,
             "incomplete_output": simulator.incomplete_output,
@@ -5829,29 +5564,14 @@ def simulate_code_execution(
             "stdin_used": stdin_input,
             "errors_and_hints": simulator.errors_and_hints,
             "steps": simulator.steps,
-            "detected_topic": py_topic,
             "code_structure_report": structure_report,
         }
 
     _finalize_next_lines(simulator.steps)
-    if simulator.has_runtime_error:
-        py_status = "error"
-    elif simulator.partial_trace or simulator.incomplete_output:
-        py_status = "partial"
-    elif simulator.needs_input:
-        py_status = "needs_input"
-    else:
-        py_status = "ok"
-
-    stdout_text = "".join(simulator.stdout_chunks)
     return {
-        "status": py_status,
-        "execution_supported": True,
-        "supported_execution_languages": supported_exec_langs,
+        "status": "ok",
         "language": "python",
-        "status_message": "",
-        "final_output": stdout_text,
-        "stdout_snapshot": stdout_text,
+        "final_output": "".join(simulator.stdout_chunks),
         "total_steps": len(simulator.steps),
         "truncated": simulator.truncated,
         "incomplete_output": simulator.incomplete_output,
@@ -5861,6 +5581,5 @@ def simulate_code_execution(
         "stdin_used": stdin_input,
         "errors_and_hints": simulator.errors_and_hints,
         "steps": simulator.steps,
-        "detected_topic": py_topic,
         "code_structure_report": structure_report,
     }

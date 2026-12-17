@@ -165,9 +165,7 @@ function ComplexityOptimizationTab({ complexityData, sourceCode, language }) {
 function ReportTabPanel({
   diagnostics,
   analysis,
-  isPython = true,
   onOpenSimulator,
-  onOpenOptimize,
   onStartProbe,
   loading,
 }) {
@@ -178,12 +176,12 @@ function ReportTabPanel({
           Ready to Inspect Your Code
         </strong>
         <p style={{ margin: 0, fontSize: "0.86rem", color: "var(--text-secondary)" }}>
-          Write or paste code on the left, pick a language, and run <strong>Analyze</strong> or <strong>{isPython ? "▶ Run" : "▶ Check"}</strong>:
+          Write or paste code on the left, pick a language, and run <strong>Analyze</strong> or <strong>▶ Run</strong>:
         </p>
         <ul style={{ margin: 0, paddingLeft: "1.2rem", fontSize: "0.85rem", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: "0.35rem" }}>
-          <li>Static syntax, pointer safety, bounds, and variable diagnostics with line hints (all 8 languages).</li>
-          <li>Auto Topic/DSA classification, Big-O Time &amp; Space estimates, and verified optimizations (all 8 languages).</li>
-          <li>Counterfactual Logic Probes with 5-step Evidence Proof reports (all 8 languages), plus Python step-by-step execution tracing.</li>
+          <li>Static syntax, pointer safety, bounds, and variable diagnostics with line hints.</li>
+          <li>Auto Topic/DSA classification, Big-O Time &amp; Space estimates, and verified optimizations.</li>
+          <li>Bounded step-by-step execution trace and counterfactual Logic Probes.</li>
         </ul>
       </div>
     );
@@ -268,25 +266,14 @@ function ReportTabPanel({
       )}
 
       <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-        {isPython ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!isValid || loading}
-            onClick={onOpenSimulator}
-          >
-            Open Step Simulator →
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!isValid || loading}
-            onClick={onOpenOptimize}
-          >
-            View Optimize &amp; Big-O →
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!isValid || loading}
+          onClick={onOpenSimulator}
+        >
+          Open Step Simulator →
+        </button>
 
         {analysis && (
           <button
@@ -326,8 +313,6 @@ export default function Home({
   onRunSimulation,
   isGuest = false,
   onOpenAuthModal,
-  requestedRightTab = null,
-  onClearRequestedRightTab,
 }) {
   const [rightTab, setRightTab] = useState("report");
   const [drawerOpen, setDrawerOpen] = useState(true);
@@ -337,29 +322,14 @@ export default function Home({
   const [copiedOut, setCopiedOut] = useState(false);
   const [focusLineRequest, setFocusLineRequest] = useState(null);
 
-  useEffect(() => {
-    if (requestedRightTab) {
-      setRightTab(requestedRightTab);
-      onClearRequestedRightTab?.();
-    }
-  }, [requestedRightTab, onClearRequestedRightTab]);
-
-  const isPython = String(language || "python").toLowerCase() === "python";
   const issues = diagnostics?.whats_wrong || [];
   const hasIssues = diagnostics && !diagnostics.is_valid;
-  const isStaticOnly =
-    simulationSummary?.status === "static_only" ||
-    simulationSummary?.execution_supported === false ||
-    (!isPython && Boolean(simulationSummary));
   const needsInputNotice =
-    isPython &&
-    !isStaticOnly &&
     !hasIssues &&
     Boolean(simulationSummary?.needs_input) &&
     !(stdinInput || "").trim();
   const promptList = (simulationSummary?.input_prompts || []).join(", ") || "program values";
   const hasOutput =
-    !isStaticOnly &&
     simulationSummary &&
     simulationSummary.final_output !== undefined &&
     simulationSummary.final_output !== null &&
@@ -378,44 +348,29 @@ export default function Home({
     }
   }, [issues.length, hasIssues, needsInputNotice, simulationSummary]);
 
-  let outputText = isPython
-    ? "Click ▶ Run or Analyze to inspect Python step execution and static stdout output."
-    : "Click ▶ Check or Analyze for static diagnostics, Big-O complexity, optimization, and logic probes.";
+  let outputText = "Run ▶ Run or Analyze to inspect static stdout execution output.";
   let outputColor = "var(--text-muted)";
   let outputStatus = "COUNTERFACTUAL";
   let outputLabel = "Idle";
 
   const hasTraceIssues =
-    !isStaticOnly &&
-    (simulationSummary?.status === "error" ||
-      simulationSummary?.status === "partial" ||
-      Boolean(simulationSummary?.partial_trace) ||
-      (simulationSummary?.errors_and_hints || []).length > 0);
+    Boolean(simulationSummary?.partial_trace) ||
+    (simulationSummary?.errors_and_hints || []).length > 0;
   if (hasIssues) {
-    outputText = "Fix syntax or validation errors in Issues to continue.";
+    outputText = "Fix syntax or validation errors in Issues to view output.";
     outputColor = "var(--accent-red)";
     outputStatus = "FAIL";
     outputLabel = "Issues Found";
-  } else if (isStaticOnly) {
-    outputStatus = "COUNTERFACTUAL";
-    outputLabel = "Static Analysis Only";
-    outputColor = "var(--text-secondary)";
-    outputText =
-      simulationSummary?.status_message ||
-      "Static analysis, Big-O complexity, optimization, and logic probes are available for this language. Step-by-step execution and console output tracing are scoped to Python.";
   } else if (hasTraceIssues) {
     outputStatus = "FAIL";
-    outputLabel =
-      simulationSummary?.status === "partial" || simulationSummary?.partial_trace
-        ? "Partial Trace"
-        : "Trace Issue";
+    outputLabel = simulationSummary?.partial_trace ? "Partial Trace" : "Trace Issue";
     const firstIssue = (simulationSummary?.errors_and_hints || [])[0];
     const cleanIssueMsg = String(firstIssue?.message || "Execution stopped early.").replace(/`/g, "");
     outputText = hasOutput
       ? `${simulationSummary.final_output}\n\n[${outputLabel} on Line ${firstIssue?.line_number || "?"}]: ${cleanIssueMsg}`
       : `${outputLabel} (Line ${firstIssue?.line_number || "?"}): ${cleanIssueMsg}`;
     outputColor = "var(--accent-red)";
-  } else if (needsInputNotice || simulationSummary?.status === "needs_input") {
+  } else if (needsInputNotice) {
     outputStatus = "FOLLOWUP_REQUIRED";
     outputLabel = "Awaiting Input";
     outputText = hasOutput
@@ -496,7 +451,7 @@ export default function Home({
                   onClick={() => onRunSimulation?.()}
                   style={{ padding: "0.35rem 0.72rem", fontSize: "0.82rem" }}
                 >
-                  {simLoading ? (isPython ? "Running..." : "Checking...") : (isPython ? "▶ Run" : "▶ Check")}
+                  {simLoading ? "Running..." : "▶ Run"}
                 </button>
                 <button
                   type="button"
@@ -572,7 +527,7 @@ export default function Home({
                   <button
                     type="button"
                     className="btn"
-                    disabled={isStaticOnly || !hasOutput || hasIssues}
+                    disabled={!hasOutput || hasIssues}
                     onClick={handleCopyOutput}
                     style={{ padding: "0.2rem 0.55rem", fontSize: "0.74rem" }}
                   >
@@ -585,43 +540,35 @@ export default function Home({
             {drawerOpen && (
               <div className="ide-drawer-body">
                 {drawerTab === "input" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-                    {!isPython && (
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                        Optional Program Input (<code>stdin</code>) applies to Python execution tracing only.
-                      </span>
-                    )}
-                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                      <label htmlFor="ide-stdin-input" className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>
-                        Program Input (stdin)
-                      </label>
-                      <input
-                        id="ide-stdin-input"
-                        type="text"
-                        className="input-field"
-                        style={{ flex: 1, minWidth: "200px" }}
-                        value={stdinInput}
-                        disabled={!isPython}
-                        onChange={(e) => onStdinInputChange?.(e.target.value)}
-                        placeholder={isPython ? "Optional stdin values (e.g. 5 7 for input())" : "stdin input (Python execution only)"}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={!isPython || simLoading || !sourceCode.trim()}
-                        onClick={() => onRunSimulation?.()}
-                      >
-                        Run With Input
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={!stdinInput}
-                        onClick={() => onStdinInputChange?.("")}
-                      >
-                        Clear Input
-                      </button>
-                    </div>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <label htmlFor="ide-stdin-input" className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>
+                      Program Input (stdin)
+                    </label>
+                    <input
+                      id="ide-stdin-input"
+                      type="text"
+                      className="input-field"
+                      style={{ flex: 1, minWidth: "200px" }}
+                      value={stdinInput}
+                      onChange={(e) => onStdinInputChange?.(e.target.value)}
+                      placeholder="Optional stdin values (e.g. 5 7 for scanf / cin / input)"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={simLoading || !sourceCode.trim()}
+                      onClick={() => onRunSimulation?.()}
+                    >
+                      Run With Input
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={!stdinInput}
+                      onClick={() => onStdinInputChange?.("")}
+                    >
+                      Clear Input
+                    </button>
                   </div>
                 )}
 
@@ -762,9 +709,7 @@ export default function Home({
                 <ReportTabPanel
                   diagnostics={diagnostics}
                   analysis={analysis}
-                  isPython={isPython}
                   onOpenSimulator={onOpenSimulator}
-                  onOpenOptimize={() => setRightTab("optimize")}
                   onStartProbe={onStartProbe}
                   loading={loading}
                 />
@@ -797,7 +742,7 @@ export default function Home({
         )}
       </div>
 
-      {simulation && isPython && (
+      {simulation && (
         <ErrorBoundary componentName="Inline Step Simulator">
           <ExecutionSimulator
             sourceCode={sourceCode}
@@ -811,9 +756,6 @@ export default function Home({
             simulation={simulation}
             issues={issues}
             evidence={analysis?.evidence || []}
-            onJumpToOptimize={() => setRightTab("optimize")}
-            onJumpToProbe={onStartProbe}
-            hasPreparedProbe={Boolean(analysis?.detected_concepts?.length)}
           />
         </ErrorBoundary>
       )}
@@ -834,10 +776,10 @@ export default function Home({
               </button>
             </div>
             <ul style={{ margin: "0 0 0.65rem", paddingLeft: "1.1rem", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: "0.3rem" }}>
-              <li><strong>{isPython ? "▶ Run" : "▶ Check"}:</strong> Runs static diagnostics, Topic/Big-O checks{isPython ? ", and Python stdout simulation" : " across 8 languages"}.</li>
-              <li><strong>Analyze:</strong> Prepares Logic Probes and line-backed Evidence Proof chains across all 8 languages.</li>
-              <li><strong>Input (stdin):</strong> Supply optional test values for Python <code>input()</code> tracing.</li>
-              <li><strong>2. Simulate (PY):</strong> Step through Python lines, variables, call frames, and DP states.</li>
+              <li><strong>▶ Run:</strong> Runs static diagnostics, simulates stdout, and checks complexity.</li>
+              <li><strong>Analyze:</strong> Prepares Logic Probes and line-backed Evidence Proof chains.</li>
+              <li><strong>Input (stdin):</strong> Supply optional test values for <code>scanf</code>, <code>cin</code>, or <code>input()</code>.</li>
+              <li><strong>2. Simulate:</strong> Step through every line, call stack frame, and DP state.</li>
             </ul>
             <button
               type="button"
@@ -846,14 +788,10 @@ export default function Home({
               disabled={!sourceCode.trim()}
               onClick={() => {
                 setGuideOpen(false);
-                if (isPython) {
-                  onOpenSimulator?.();
-                } else {
-                  setRightTab("optimize");
-                }
+                onOpenSimulator?.();
               }}
             >
-              {isPython ? "Jump to 2. Simulate →" : "View Optimize & Big-O →"}
+              Jump to 2. Simulate →
             </button>
           </div>
         )}

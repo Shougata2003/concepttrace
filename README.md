@@ -2,9 +2,9 @@
 
 **Live Deployment:** https://concepttrace.onrender.com  
 **Category:** *Developer Education, Code Diagnostics & Logic Verification*  
-**Verification:** **126 passing pytest tests** · Zero arbitrary code execution (`eval` / `exec` / subprocesses)
+**Verification:** **118 passing pytest tests** · Zero arbitrary code execution (`eval` / `exec` / subprocesses)
 
-ConceptTrace is a multi-language, AST-grounded adaptive code-comprehension assessment and visual execution workstation. Instead of grading learners solely on whether their code runs or whether they can paraphrase a high-level summary, ConceptTrace parses student submissions statically across **8 programming languages** (**Python**, **C**, **C++**, **Java**, **JavaScript**, **Rust**, **Go**, and **TypeScript**), runs Big-O complexity optimization and controlled AST/CST counterfactual probes across all 8 languages, provides bounded step-by-step Python execution tracing up to 250 steps, and produces an auditable Evidence Graph.
+ConceptTrace is a multi-language, AST-grounded adaptive code-comprehension assessment and visual execution workstation. Instead of grading learners solely on whether their code runs or whether they can paraphrase a high-level summary, ConceptTrace parses student submissions statically across **8 programming languages** (**Python**, **C**, **C++**, **Java**, **JavaScript**, **Rust**, **Go**, and **TypeScript**), generates controlled AST/CST counterfactual mutations, simulates step-by-step execution safely up to 250 steps, and produces an auditable Evidence Graph.
 
 ## Core Research Hypothesis
 
@@ -21,7 +21,7 @@ flowchart LR
     Auth["Entry Auth Gate\n(Email/Password PBKDF2 + Google OAuth + Guest Demo)"] --> Sub["8-Language Code Submission\n(Python, C, C++, Java, JS, Rust, Go, TS)"]
     Sub --> Sec["Static Security Guards\n(16KB, 300 lines, 1500 AST nodes, depth 40)"]
     Sec --> AST["Deterministic Parser & Concept Detector\n(Python ast.parse + Tree-sitter CST — zero exec/eval)"]
-    AST --> Sim["Bounded Python Step Simulator\n(POST /api/simulate — Python AST trace max 250 steps; static structure for 7 langs)"]
+    AST --> Sim["Bounded Process Simulator\n(POST /api/simulate — max 250 steps)"]
     AST --> Mut["Controlled Counterfactual Mutator\n(AST NodeTransformer / CST Span + Re-parse Check)"]
     AST --> Ctrl["Adaptive Priority Controller\nP(c) = U(c) × I(c) × R(c)"]
     Mut --> Ctrl
@@ -39,10 +39,9 @@ flowchart LR
 - **Python Core (`python_parser.py` & `concept_detector.py`):** Uses Python's stdlib `ast.parse` with iterative depth/node-count guards and deterministic `ast.NodeTransformer` mutations (`WhilePointerConditionTransformer`, `RemovePointerAdvanceTransformer`, `RangeLenMinusOneTransformer`).
 - **Tree-sitter CST Engine (`multilang_analyzer.py`):** Uses `tree-sitter` and `tree-sitter-language-pack` to detect syntax errors with exact line numbers, enforce the same `1,500`-node and `40`-depth caps, extract `linked_list_traversal`, `loops`, and `functions` spans, and verify every counterfactual CST mutation re-parses with `has_error == False`.
 
-### 2. Bounded Python Execution Simulator (`POST /api/simulate`)
-- **Python Live Trace (`SIMULATION_SUPPORTED_LANGUAGES = {"python"}`):** Safely walks Python `ast.Module` trees with **zero `eval()`, `exec()`, `compile()`, or subprocess execution**, capped at `MAX_SIMULATION_STEPS = 250` (`status: "partial"` on unsupported constructs or infinite loops, `"needs_input"` when awaiting `input()`, `"error"` on runtime bounds/division errors, `"ok"` on clean completion).
-- Emits step-by-step frames (`FUNCTION_DEF`, `FUNCTION_CALL`, `CONDITION_TRUE`, `CONDITION_FALSE`, `LOOP_ITERATION`, `VARIABLE_ASSIGN`, `POINTER_ADVANCE`, `DP_TRANSITION`, `DS_UPDATE`, `CONSOLE_OUTPUT`, `RETURN`) paired with `stdout_snapshot`, `call_frames`, live `variables`, and `linked_list_nodes`.
-- **Static-Only Mode for C, C++, Java, JavaScript, Rust, Go & TypeScript:** Returns `status: "static_only"` (`execution_supported: false`, `steps: []`, `final_output: ""`) with populated `code_structure_report` and `detected_topic` from Tree-sitter static analysis—keeping diagnostics, Big-O complexity, optimization, counterfactual probes, and Evidence Reports active across all 8 languages without running inaccurate multi-language output approximations.
+### 2. Bounded Visual Process Simulator (`POST /api/simulate`)
+- Safely walks Python `ast.Module` trees and line-anchored Tree-sitter CST frames with **zero `eval()`, `exec()`, `compile()`, or subprocess execution**, capped at `MAX_SIMULATION_STEPS = 250` (`truncated: true` on infinite loops).
+- Emits step-by-step frames (`FUNCTION_DEF`, `FUNCTION_CALL`, `CONDITION_TRUE`, `CONDITION_FALSE`, `LOOP_ITERATION`, `VARIABLE_ASSIGN`, `POINTER_ADVANCE`, `CONSOLE_OUTPUT`, `RETURN`) paired with `stdout_snapshot`, `call_stack`, live `variables`, and `linked_list_nodes` for the interactive frontend playback console, variable watch, and animated pointer SVG.
 
 ### 3. Topic/DSA Detection, Big-O Complexity & Verified Optimization (`POST /api/optimize`)
 - Detects DSA & programming patterns (`Linked List`, `Dynamic Programming`, `Tree`, `Graph`, `Queue`, `Stack`, `Binary Search`, `Sorting`, `Recursion`, `OOP / Polymorphism`, `Arrays & Hashing`, `Two Pointers`, `Strings`, `Math / Number Theory`, `Control Flow`, `Functions & Expressions`) across all 8 languages.
@@ -67,7 +66,7 @@ All API endpoints are mounted under `/api`:
 | `POST` | `/api/submissions` | Validate & store code submission in any of the 8 supported languages |
 | `GET` | `/api/submissions/{submission_id}` | Retrieve stored submission |
 | `POST` | `/api/submissions/{submission_id}/analyze` | Run AST/CST concept detector, store evidence spans, initialize assessment |
-| `POST` | `/api/simulate` | Run Python AST step-by-step trace (`max 250 steps`) or `static_only` Tree-sitter structure summary for non-Python |
+| `POST` | `/api/simulate` | Run bounded AST/CST step-by-step simulator (`max 250 steps`) |
 | `POST` | `/api/optimize` | Detect DSA topic, estimate Big-O complexity, and suggest verified optimization |
 | `POST` | `/api/assessments/{assessment_id}/start` | Select Question 1 via `P(c) = U(c) × I(c) × R(c)` and persist event |
 | `POST` | `/api/assessments/{assessment_id}/answer` | Evaluate response, emit 4-step `checking_trace`, return next probe or completion |

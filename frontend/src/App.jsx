@@ -103,7 +103,6 @@ export default function App() {
   const [complexityData, setComplexityData] = useState(null);
   const [simulation, setSimulation] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
-  const [requestedStudioTab, setRequestedStudioTab] = useState(null);
   const [simError, setSimError] = useState(null);
 
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
@@ -564,13 +563,7 @@ export default function App() {
                 }}
               >
                 2. Simulate
-                {language !== "python" ? (
-                  <span style={{ opacity: 0.72, fontSize: "0.74rem", marginLeft: "0.28rem" }}>(PY)</span>
-                ) : simulation?.total_steps ? (
-                  ` (${simulation.total_steps})`
-                ) : (
-                  ""
-                )}
+                {simulation?.total_steps ? ` (${simulation.total_steps})` : ""}
               </button>
 
               <button
@@ -666,8 +659,6 @@ export default function App() {
                 onRunSimulation={(stdinOverride) => handleRunSimulation(false, stdinOverride)}
                 isGuest={Boolean(session?.isGuest)}
                 onOpenAuthModal={() => handleOpenAuthModal("signin")}
-                requestedRightTab={requestedStudioTab}
-                onClearRequestedRightTab={() => setRequestedStudioTab(null)}
               />
             )}
 
@@ -708,23 +699,6 @@ export default function App() {
                     simulation={simulation}
                     issues={diagnostics?.whats_wrong || []}
                     evidence={analysis?.evidence || []}
-                    onJumpToOptimize={() => {
-                      setRequestedStudioTab("optimize");
-                      setActiveView("studio");
-                    }}
-                    onJumpToProbe={() => {
-                      if (assessmentId && Array.isArray(analysis?.detected_concepts) && analysis.detected_concepts.length > 0) {
-                        if (activeQuestion || assessmentCompleted) {
-                          setActiveView("probe");
-                        } else {
-                          handleStartProbe();
-                        }
-                      } else {
-                        setRequestedStudioTab("report");
-                        setActiveView("studio");
-                      }
-                    }}
-                    hasPreparedProbe={Boolean(assessmentId && Array.isArray(analysis?.detected_concepts) && analysis.detected_concepts.length > 0)}
                   />
                 </ErrorBoundary>
               </div>

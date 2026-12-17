@@ -146,30 +146,6 @@ class SimulateRequest(BaseModel):
     stdin_input: str = Field(default="", max_length=4000)
 
 
-class SimulationResponse(BaseModel):
-    status: str
-    execution_supported: bool = True
-    supported_execution_languages: list[str] = Field(default_factory=lambda: ["python"])
-    language: str
-    status_message: str = ""
-    message: str | None = None
-    line: int | None = None
-    final_output: str = ""
-    stdout_snapshot: str = ""
-    total_steps: int = 0
-    truncated: bool = False
-    incomplete_output: bool = False
-    partial_trace: bool = False
-    needs_input: bool = False
-    input_prompts: list[str] = Field(default_factory=list)
-    stdin_used: str = ""
-    errors_and_hints: list[dict[str, Any]] = Field(default_factory=list)
-    steps: list[dict[str, Any]] = Field(default_factory=list)
-    detected_topic: str | None = None
-    code_structure_report: dict[str, Any] | None = None
-    diagnostics: dict[str, Any] | None = None
-
-
 class OptimizeRequest(BaseModel):
     source_code: str
     language: str = "python"
