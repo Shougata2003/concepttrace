@@ -365,9 +365,10 @@ export default function Home({
     outputStatus = "FAIL";
     outputLabel = simulationSummary?.partial_trace ? "Partial Trace" : "Trace Issue";
     const firstIssue = (simulationSummary?.errors_and_hints || [])[0];
+    const cleanIssueMsg = String(firstIssue?.message || "Execution stopped early.").replace(/`/g, "");
     outputText = hasOutput
-      ? `${simulationSummary.final_output}\n\n[${outputLabel} on Line ${firstIssue?.line_number || "?"}]: ${firstIssue?.message || "Execution stopped early."}`
-      : `${outputLabel} (Line ${firstIssue?.line_number || "?"}): ${firstIssue?.message || "Execution stopped due to a runtime/bounds issue."}`;
+      ? `${simulationSummary.final_output}\n\n[${outputLabel} on Line ${firstIssue?.line_number || "?"}]: ${cleanIssueMsg}`
+      : `${outputLabel} (Line ${firstIssue?.line_number || "?"}): ${cleanIssueMsg}`;
     outputColor = "var(--accent-red)";
   } else if (needsInputNotice) {
     outputStatus = "FOLLOWUP_REQUIRED";

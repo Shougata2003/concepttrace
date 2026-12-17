@@ -878,13 +878,124 @@ def test_unsupported_output_expression_sets_partial_trace_and_step_error() -> No
     bad_java_out = (
         "public class Main {\n"
         "    public static void main(String[] args) {\n"
-        "        System.out.println(\n"
-        '            "split" + 1\n'
-        "        );\n"
+        "        System.out.println(mysteryHelper());\n"
         "    }\n"
         "}\n"
     )
     res = simulate_code_execution(bad_java_out, language="java")
     assert res["partial_trace"] is True
-    assert any(err["title"] == "Unsupported output expression" for err in res["errors_and_hints"])
-    assert any(s["process_type"] == "STEP_ERROR" for s in res["steps"])
+    assert len(res["errors_and_hints"]) >= 1
+    err_steps = [s for s in res["steps"] if s["process_type"] == "STEP_ERROR"]
+    assert err_steps
+    for es in err_steps:
+        assert "`" not in es["step_error"]["message"]
+        assert "`" not in es["step_error"]["fix_hint"]
+
+
+def test_java_multiline_bubble_sort_and_println() -> None:
+    java_multiline = (
+        "import java.util.Arrays;\n"
+        "\n"
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        int[] arr = {5, 3, 8, 4, 2};\n"
+        "        int n = arr.length;\n"
+        "        for (int i = 0; i < n - 1; i++) {\n"
+        "            for (int j = 0; j < n - i - 1; j++) {\n"
+        "                if (arr[j] > arr[j + 1]) {\n"
+        "                    int temp = arr[j];\n"
+        "                    arr[j] = arr[j + 1];\n"
+        "                    arr[j + 1] = temp;\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        '        System.out.println("Sorted array: "\n'
+        "                + Arrays.toString(arr));\n"
+        "    }\n"
+        "}\n"
+    )
+    res = simulate_code_execution(java_multiline, language="java")
+    assert res["status"] == "ok"
+    assert res["partial_trace"] is False
+    assert res["errors_and_hints"] == []
+    assert res["final_output"].strip() == "Sorted array: [2, 3, 4, 5, 8]"
+
+    term_step = res["steps"][-1]
+    assert term_step["flow_phase"] == "TERMINATE"
+    assert term_step["stdout_snapshot"] == res["final_output"]
+
+    out_step = next(s for s in res["steps"] if s["process_type"] == "CONSOLE_OUTPUT")
+    assert out_step["line_number"] == 16
+    assert out_step["end_line"] == 17
+
+
+def test_multiline_array_initializers_and_outputs_across_languages() -> None:
+    java_ml_arr = (
+        "import java.util.Arrays;\n"
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        int[] arr = {\n"
+        "            5, 3,\n"
+        "            8, 4, 2\n"
+        "        };\n"
+        "        Arrays.sort(arr);\n"
+        "        System.out.println(Arrays.toString(arr));\n"
+        "    }\n"
+        "}\n"
+    )
+    j_res = simulate_code_execution(java_ml_arr, language="java")
+    assert j_res["status"] == "ok"
+    assert j_res["errors_and_hints"] == []
+    assert j_res["final_output"].strip() == "[2, 3, 4, 5, 8]"
+    arr_init = next(s for s in j_res["steps"] if "arr" in s.get("changed_variables", []))
+    assert arr_init["line_number"] == 4
+    assert arr_init["end_line"] == 7
+
+    c_ml_printf = (
+        "#include <stdio.h>\n"
+        "int main() {\n"
+        "    int arr[] = {\n"
+        "        5, 3,\n"
+        "        8, 4, 2\n"
+        "    };\n"
+        "    printf(\n"
+        '        "Sorted array: %d\\n",\n'
+        "        arr[0]\n"
+        "    );\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    c_res = simulate_code_execution(c_ml_printf, language="c")
+    assert c_res["status"] == "ok"
+    assert c_res["errors_and_hints"] == []
+    assert c_res["final_output"] == "Sorted array: 5\n"
+
+    js_ml = (
+        "let arr = [\n"
+        "  5, 3,\n"
+        "  8, 4, 2\n"
+        "];\n"
+        "arr.sort();\n"
+        "console.log(\n"
+        '  "Sorted array:",\n'
+        "  arr\n"
+        ");\n"
+    )
+    js_res = simulate_code_execution(js_ml, language="javascript")
+    assert js_res["status"] == "ok"
+    assert js_res["errors_and_hints"] == []
+    assert js_res["final_output"] == "Sorted array: [2, 3, 4, 5, 8]\n"
+
+    cpp_ml = (
+        "#include <iostream>\n"
+        "int main() {\n"
+        "    int arr[] = {2, 3, 4, 5, 8};\n"
+        '    std::cout << "Sorted: "\n'
+        "              << arr[0] << std::endl;\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    cpp_res = simulate_code_execution(cpp_ml, language="cpp")
+    assert cpp_res["status"] == "ok"
+    assert cpp_res["errors_and_hints"] == []
+    assert cpp_res["final_output"] == "Sorted: 2\n"

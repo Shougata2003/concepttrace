@@ -493,10 +493,20 @@ export default function ExecutionSimulator({
   const currentStdout = activeStep?.stdout_snapshot ? String(activeStep.stdout_snapshot) : "";
   const prevStdout = prevStep?.stdout_snapshot ? String(prevStep.stdout_snapshot) : "";
   const stdoutUpdated = Boolean(activeStep) && currentStdout !== prevStdout && currentStdout.length > 0;
+  const errorsList = Array.isArray(simulation?.errors_and_hints) ? simulation.errors_and_hints : [];
+  const firstIssueLine =
+    errorsList.length > 0
+      ? Math.min(...errorsList.map((e) => Number(e?.line_number) || 999999))
+      : null;
+  const firstErrorStepIdx = steps.findIndex((s) => s?.process_type === "STEP_ERROR");
+  const issueReached =
+    activeStep?.process_type === "STEP_ERROR" ||
+    isCompleted ||
+    (firstErrorStepIdx >= 0 && safeStepIndex >= firstErrorStepIdx);
+  const hasAnyIssue = Boolean(simulation?.partial_trace) || errorsList.length > 0;
   const hasTraceIssue =
-    Boolean(simulation?.partial_trace) ||
-    (Array.isArray(simulation?.errors_and_hints) && simulation.errors_and_hints.length > 0) ||
-    activeStep?.process_type === "STEP_ERROR";
+    activeStep?.process_type === "STEP_ERROR" || (issueReached && hasAnyIssue);
+  const hasIssueAhead = !hasTraceIssue && hasAnyIssue;
 
   const handlePrimaryNextOrRestart = () => {
     setIsPlaying(false);
@@ -574,6 +584,9 @@ export default function ExecutionSimulator({
                   {activeStep?.line_number && (
                     <span style={{ fontSize: "0.78rem", color: "var(--accent-green)" }}>
                       Line {activeStep.line_number}
+                      {activeStep.end_line && activeStep.end_line > activeStep.line_number
+                        ? `–${activeStep.end_line}`
+                        : ""}
                     </span>
                   )}
                 </div>
@@ -581,7 +594,9 @@ export default function ExecutionSimulator({
                   {codeLines.map((line, idx) => {
                     const lineNo = idx + 1;
                     const lineTokens = tokenLines[idx] || [];
-                    const isActive = activeStep?.line_number === lineNo;
+                    const startLn = activeStep?.line_number;
+                    const endLn = activeStep?.end_line || startLn;
+                    const isActive = Boolean(startLn) && lineNo >= startLn && lineNo <= endLn;
                     const isVisited = !isActive && visitedLines.has(lineNo);
                     const rowCls = isActive
                       ? "sim-code-line sim-code-line-active"
@@ -615,23 +630,30 @@ export default function ExecutionSimulator({
                       <span>Output</span>
                       {stdoutUpdated && <span className="updated-pill">Updated</span>}
                     </div>
-                    {hasTraceIssue ? (
-                      <StatusBadge
-                        status="FAIL"
-                        labelOverride={simulation?.partial_trace ? "Partial Trace" : "Trace Issue"}
-                      />
-                    ) : needsInputNotice ? (
-                      <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Awaiting Input" />
-                    ) : !isCompleted ? (
-                      <StatusBadge
-                        status="COUNTERFACTUAL"
-                        labelOverride={`Running · Step ${safeStepIndex + 1}/${totalSteps}`}
-                      />
-                    ) : simulation?.incomplete_output ? (
-                      <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Step Limit Reached" />
-                    ) : (
-                      <StatusBadge status="CONFIRMED" labelOverride="Exit 0 · Static Trace" />
-                    )}
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                      {hasIssueAhead && firstIssueLine && firstIssueLine < 999999 && (
+                        <span style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
+                          Issue ahead on Line {firstIssueLine}
+                        </span>
+                      )}
+                      {hasTraceIssue ? (
+                        <StatusBadge
+                          status="FAIL"
+                          labelOverride={simulation?.partial_trace ? "Partial Trace" : "Trace Issue"}
+                        />
+                      ) : needsInputNotice ? (
+                        <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Awaiting Input" />
+                      ) : !isCompleted ? (
+                        <StatusBadge
+                          status="COUNTERFACTUAL"
+                          labelOverride={`Running · Step ${safeStepIndex + 1}/${totalSteps}`}
+                        />
+                      ) : simulation?.incomplete_output ? (
+                        <StatusBadge status="FOLLOWUP_REQUIRED" labelOverride="Step Limit Reached" />
+                      ) : (
+                        <StatusBadge status="CONFIRMED" labelOverride="Exit 0 · Static Trace" />
+                      )}
+                    </div>
                   </div>
                   {needsInputNotice && (
                     <div
@@ -777,7 +799,11 @@ export default function ExecutionSimulator({
                   }}
                 >
                   <div className="explanation-title">
-                    Line {activeStep.line_number ?? "?"} · Explanation
+                    Line {activeStep.line_number ?? "?"}
+                    {activeStep.end_line && activeStep.end_line > activeStep.line_number
+                      ? `–${activeStep.end_line}`
+                      : ""}{" "}
+                    · Explanation
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
                     {activeStep.control_flow_role && (
@@ -806,10 +832,10 @@ export default function ExecutionSimulator({
                 {activeStep.step_error && typeof activeStep.step_error === "object" && (
                   <div className="alert-box alert-error" role="alert" style={{ marginTop: "0.25rem" }}>
                     <strong>{formatJsxValue(activeStep.step_error.title || "Error")}:</strong>{" "}
-                    {formatJsxValue(activeStep.step_error.message)}
+                    {renderFormattedNote(activeStep.step_error.message)}
                     {activeStep.step_error.fix_hint && (
                       <div style={{ marginTop: "0.25rem" }}>
-                        <strong>Fix hint:</strong> {formatJsxValue(activeStep.step_error.fix_hint)}
+                        <strong>Fix hint:</strong> {renderFormattedNote(activeStep.step_error.fix_hint)}
                       </div>
                     )}
                   </div>

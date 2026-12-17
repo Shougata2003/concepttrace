@@ -70,8 +70,8 @@ class _SimStaticError(ValueError):
         return {
             "severity": "error",
             "title": self.title,
-            "message": self.message,
-            "fix_hint": self.fix_hint,
+            "message": self.message.replace("`", ""),
+            "fix_hint": self.fix_hint.replace("`", ""),
         }
 
 
@@ -1654,6 +1654,7 @@ class _PythonAstSimulator:
         explanation: str,
         env: dict[str, Any],
         *,
+        end_line: int | None = None,
         flow_phase: str,
         flow_badge: str,
         jump_summary: str,
@@ -1671,7 +1672,13 @@ class _PythonAstSimulator:
         timeline_detail: str | None = None,
     ) -> None:
         if step_error is not None:
-            self.errors_and_hints.append({"line_number": max(1, line_number), **step_error})
+            clean_err = dict(step_error)
+            if "message" in clean_err and isinstance(clean_err["message"], str):
+                clean_err["message"] = clean_err["message"].replace("`", "")
+            if "fix_hint" in clean_err and isinstance(clean_err["fix_hint"], str):
+                clean_err["fix_hint"] = clean_err["fix_hint"].replace("`", "")
+            self.errors_and_hints.append({"line_number": max(1, line_number), **clean_err})
+            step_error = clean_err
 
         if len(self.steps) >= MAX_SIMULATION_STEPS:
             self.truncated = True
@@ -1689,10 +1696,13 @@ class _PythonAstSimulator:
             timeline_tag=timeline_tag,
             timeline_detail=timeline_detail,
         )
+        start_ln_val = max(1, line_number)
+        end_ln_val = max(start_ln_val, end_line or start_ln_val)
         self.steps.append(
             {
                 "step_number": len(self.steps) + 1,
-                "line_number": max(1, line_number),
+                "line_number": start_ln_val,
+                "end_line": end_ln_val,
                 "next_line_number": None,
                 "process_type": process_type,
                 "process_label": label,
@@ -2918,6 +2928,7 @@ def _simulate_multilang_cst(
         call_stack: list[str],
         ll_nodes: list[dict[str, Any]],
         *,
+        end_line: int | None = None,
         flow_phase: str,
         flow_badge: str,
         jump_summary: str,
@@ -2935,7 +2946,13 @@ def _simulate_multilang_cst(
     ) -> None:
         nonlocal truncated
         if step_error is not None:
-            errors_and_hints.append({"line_number": max(1, min(line_no, max(len(lines), 1))), **step_error})
+            clean_err = dict(step_error)
+            if "message" in clean_err and isinstance(clean_err["message"], str):
+                clean_err["message"] = clean_err["message"].replace("`", "")
+            if "fix_hint" in clean_err and isinstance(clean_err["fix_hint"], str):
+                clean_err["fix_hint"] = clean_err["fix_hint"].replace("`", "")
+            errors_and_hints.append({"line_number": max(1, min(line_no, max(len(lines), 1))), **clean_err})
+            step_error = clean_err
         if len(steps) >= MAX_SIMULATION_STEPS:
             truncated = True
             return
@@ -2951,10 +2968,14 @@ def _simulate_multilang_cst(
             timeline_tag=timeline_tag,
             timeline_detail=timeline_detail,
         )
+        max_ln = max(len(lines), 1)
+        start_ln_val = max(1, min(line_no, max_ln))
+        end_ln_val = max(start_ln_val, min(end_line or start_ln_val, max_ln))
         steps.append(
             {
                 "step_number": len(steps) + 1,
-                "line_number": max(1, min(line_no, max(len(lines), 1))),
+                "line_number": start_ln_val,
+                "end_line": end_ln_val,
                 "next_line_number": None,
                 "process_type": ptype,
                 "process_label": label,
@@ -3811,6 +3832,131 @@ def _simulate_multilang_cst(
         method_call_re = re.compile(r"^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\((.*)\)\s*;?\s*$")
         bare_call_re = re.compile(r"^\s*([A-Za-z_]\w*)\s*\((.*)\)\s*;?\s*$")
 
+        def collect_statement(start_ln_1: int, max_ln: int) -> tuple[str, int, int]:
+            """Collect a complete single- or multi-line statement cleanly."""
+            raw0 = lines[start_ln_1 - 1]
+            s0 = raw0.strip()
+            if not s0 or s0 in {"{", "}", "};"} or s0.startswith(("//", "@")) or header_re.match(raw0):
+                return "", start_ln_1, start_ln_1
+            if s0.startswith("/*"):
+                for k in range(start_ln_1, max_ln + 1):
+                    if "*/" in lines[k - 1]:
+                        return "", start_ln_1, k
+                return "", start_ln_1, max_ln
+            if s0.startswith("*"):
+                return "", start_ln_1, start_ln_1
+
+            is_ctrl_header = bool(re.match(r"^\s*(?:if|else\s+if|for|while|switch)\b", s0))
+            chunks: list[str] = []
+            paren = 0
+            bracket = 0
+            brace = 0
+            quote: str | None = None
+            escaped = False
+            in_block_comment = False
+            k = start_ln_1
+
+            while k <= max_ln:
+                raw_k = lines[k - 1]
+                out_chars: list[str] = []
+                i = 0
+                n = len(raw_k)
+                while i < n:
+                    ch = raw_k[i]
+                    if in_block_comment:
+                        if ch == "*" and i + 1 < n and raw_k[i + 1] == "/":
+                            in_block_comment = False
+                            i += 2
+                            continue
+                        i += 1
+                        continue
+                    if escaped:
+                        out_chars.append(ch)
+                        escaped = False
+                        i += 1
+                        continue
+                    if ch == "\\" and quote is not None:
+                        out_chars.append(ch)
+                        escaped = True
+                        i += 1
+                        continue
+                    if quote is None:
+                        if ch == "/" and i + 1 < n and raw_k[i + 1] == "/":
+                            break
+                        if ch == "/" and i + 1 < n and raw_k[i + 1] == "*":
+                            in_block_comment = True
+                            i += 2
+                            continue
+                    if ch in ('"', "'", "`"):
+                        if quote is None:
+                            quote = ch
+                        elif quote == ch:
+                            quote = None
+                        out_chars.append(ch)
+                        i += 1
+                        continue
+                    if quote is None:
+                        if ch == "(":
+                            paren += 1
+                        elif ch == ")":
+                            paren = max(0, paren - 1)
+                        elif ch == "[":
+                            bracket += 1
+                        elif ch == "]":
+                            bracket = max(0, bracket - 1)
+                        elif ch == "{":
+                            brace += 1
+                        elif ch == "}":
+                            brace = max(0, brace - 1)
+                    out_chars.append(ch)
+                    i += 1
+
+                chunk = "".join(out_chars).strip()
+                if chunk:
+                    chunks.append(chunk)
+
+                if quote is not None or in_block_comment or paren > 0 or bracket > 0:
+                    k += 1
+                    continue
+
+                if is_ctrl_header:
+                    break
+
+                joined_so_far = " ".join(chunks)
+                if brace > 0:
+                    # Only collect multi-line brace blocks for array/initializer literals (`= { ... }`),
+                    # never swallow function/method/class/else block bodies (`void foo() {`).
+                    if "=" in joined_so_far.split("{", 1)[0]:
+                        k += 1
+                        continue
+                    return "", start_ln_1, k
+
+                joined = joined_so_far
+                if language in {"c", "cpp", "java", "rust"}:
+                    if joined.endswith(";"):
+                        break
+                    if k >= max_ln or lines[k].strip() in {"}", "};"}:
+                        break
+                    if re.match(r"^\s*(?:if|else|for|while|return|switch|case|default)\b", lines[k].strip()):
+                        break
+                    k += 1
+                    continue
+
+                if re.search(r"(?:\+\+|--)$", joined):
+                    break
+                if re.search(r"(?:<<|&&|\|\||:=|[+\-*/%=,.?:])$", joined):
+                    k += 1
+                    continue
+                if k < max_ln:
+                    nxt_strip = lines[k].strip()
+                    if re.match(r"^(?:\.|<<|\+|&&|\|\||\)|\]|\})", nxt_strip) and not nxt_strip.startswith("}"):
+                        k += 1
+                        continue
+                break
+
+            end_stmt = min(k, max_ln)
+            return " ".join(chunks), start_ln_1, end_stmt
+
         def exec_range(
             start_ln: int,
             end_ln: int,
@@ -3828,17 +3974,13 @@ def _simulate_multilang_cst(
             ln = start_ln
             while ln <= end_ln:
                 bump_op()
-                last_exec_line = max(last_exec_line, ln)
-                raw_line = lines[ln - 1]
-                stripped = raw_line.strip()
-                if (
-                    not stripped
-                    or stripped in {"{", "}", "};"}
-                    or stripped.startswith(("//", "/*", "*", "#", "@"))
-                    or header_re.match(raw_line)
-                ):
-                    ln += 1
+                stripped, stmt_start, stmt_end = collect_statement(ln, end_ln)
+                last_exec_line = max(last_exec_line, stmt_end)
+                if not stripped:
+                    ln = stmt_end + 1
                     continue
+                raw_line = lines[stmt_end - 1]
+                ln = stmt_start
 
                 evaluator = _SafeExprEvaluator(cur_env, cur_uninit, cur_await, integer_div=integer_div)
 
@@ -3894,6 +4036,7 @@ def _simulate_multilang_cst(
                             snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
+                            end_line=stmt_end,
                             flow_phase="BODY_EXECUTE",
                             flow_badge="SORT",
                             timeline_tag="DS Update",
@@ -3905,7 +4048,7 @@ def _simulate_multilang_cst(
                             changed_variables=[sorted_name],
                             call_frames=snapshot_frames(),
                         )
-                        ln += 1
+                        ln = stmt_end + 1
                         continue
 
                 # 0. OOP Instantiation (`Employee emp = new PermanentEmployee();` or `let emp = new Sub();`)
@@ -3937,6 +4080,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="INITIALIZE",
                         flow_badge="NEW OBJ",
                         timeline_tag="New Obj",
@@ -3948,7 +4092,7 @@ def _simulate_multilang_cst(
                         changed_variables=[var_name],
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 # 0b. OOP Method Call (`emp.calculateSalary();` or `super.calculateSalary();`)
@@ -3964,7 +4108,7 @@ def _simulate_multilang_cst(
                         resolved_cls, fn_meta = resolve_class_method(parent_cls, meth_name)
                         if resolved_cls and fn_meta is not None:
                             exec_oop_method(owner_obj, resolved_cls, fn_meta, arg_vals, call_line=ln, is_override=False)
-                            ln += 1
+                            ln = stmt_end + 1
                             continue
                     recv_obj = owner_obj if recv_name in {"this", "self"} else cur_env.get(recv_name)
                     if isinstance(recv_obj, _CstObjectRef):
@@ -3975,7 +4119,7 @@ def _simulate_multilang_cst(
                                 or (recv_obj.declared_class and recv_obj.declared_class != resolved_cls)
                             )
                             exec_oop_method(recv_obj, resolved_cls, fn_meta, arg_vals, call_line=ln, is_override=is_poly)
-                            ln += 1
+                            ln = stmt_end + 1
                             continue
 
                 # 0c. Standalone user function / sibling method call (`calculateSalary();` or `helper(x);`)
@@ -3990,11 +4134,11 @@ def _simulate_multilang_cst(
                         resolved_cls, fn_meta = resolve_class_method(owner_cls, bf_name)
                         if resolved_cls and fn_meta is not None:
                             exec_oop_method(owner_obj, resolved_cls, fn_meta, arg_vals, call_line=ln, is_override=False)
-                            ln += 1
+                            ln = stmt_end + 1
                             continue
                     if bf_name in user_funcs:
                         exec_user_function(bf_name, arg_vals, call_line=ln)
-                        ln += 1
+                        ln = stmt_end + 1
                         continue
 
                 # A. Input statements: C scanf / C++ cin / Go fmt.Scan
@@ -4074,6 +4218,7 @@ def _simulate_multilang_cst(
                             snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
+                            end_line=stmt_end,
                             flow_phase="BODY_EXECUTE",
                             flow_badge="INPUT",
                             jump_summary=f"Waiting for stdin ({', '.join(changed)}) at Line {ln}",
@@ -4084,7 +4229,7 @@ def _simulate_multilang_cst(
                             step_error=step_err_dict,
                             call_frames=snapshot_frames(waiting_label=f"waiting for scanf ({', '.join(changed)})"),
                         )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 if re.search(r"\b(?:std::)?cin\s*>>|\bfmt\.Scan(?:ln|f)?\s*\(", stripped):
@@ -4125,7 +4270,7 @@ def _simulate_multilang_cst(
                         changed_variables=var_tokens,
                         call_frames=snapshot_frames(waiting_label=None if bound_desc else f"waiting for input ({', '.join(var_tokens)})"),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 # B. Print / Output statements
@@ -4140,6 +4285,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ERR",
                         jump_summary=f"Error at Line {ln}: {err.title}",
@@ -4149,7 +4295,7 @@ def _simulate_multilang_cst(
                         step_error=err.to_dict(),
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
                 except Exception as exc:
                     partial_trace = True
@@ -4166,6 +4312,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ERR",
                         jump_summary=f"Error at Line {ln}: {err_obj.title}",
@@ -4175,15 +4322,15 @@ def _simulate_multilang_cst(
                         step_error=err_obj.to_dict(),
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 if printed is None and _OUTPUT_STMT_HINT_RE.search(stripped):
                     partial_trace = True
                     err_obj = _SimStaticError(
                         "Unsupported output expression",
-                        f"Could not statically parse output call on line {ln}: `{stripped}`.",
-                        "Keep the output statement on one line using supported formatting helpers.",
+                        f"Could not statically parse output call on line {ln}: {stripped}",
+                        "Keep the output statement using supported formatting helpers or basic expressions.",
                         line=ln,
                     )
                     add_step(
@@ -4193,6 +4340,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ERR",
                         jump_summary=f"Error at Line {ln}: {err_obj.title}",
@@ -4202,7 +4350,7 @@ def _simulate_multilang_cst(
                         step_error=err_obj.to_dict(),
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 if printed is not None:
@@ -4229,6 +4377,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="BODY_EXECUTE",
                         flow_badge="PRINT",
                         jump_summary=f"Output `{preview}` at Line {ln}",
@@ -4237,7 +4386,7 @@ def _simulate_multilang_cst(
                         whats_not_happening=not_happ,
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 # C. Return statement (supports recursive expansion + unwinding + halting condition)
@@ -4299,8 +4448,8 @@ def _simulate_multilang_cst(
                 # D. Bounded `for (init; cond; update)` / Go `for init; cond; update {` loops
                 for_m = for_c_re.match(stripped)
                 if for_m:
-                    has_brace = "{" in raw_line or (ln < end_ln and lines[ln].strip().startswith("{"))
-                    block_end = find_matching_brace(ln, end_ln) if has_brace else min(ln + 1, end_ln)
+                    has_brace = "{" in raw_line or (stmt_end < end_ln and lines[stmt_end].strip().startswith("{"))
+                    block_end = find_matching_brace(stmt_end, end_ln) if has_brace else min(stmt_end + 1, end_ln)
                     last_exec_line = max(last_exec_line, block_end)
                     g_init = for_m.group(1) if for_m.group(1) is not None else for_m.group(4)
                     g_cond = for_m.group(2) if for_m.group(2) is not None else for_m.group(5)
@@ -4375,8 +4524,8 @@ def _simulate_multilang_cst(
                         )
                         if not cond_res:
                             break
-                        if block_end > ln:
-                            returned, rval = exec_range(ln + 1, block_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
+                        if block_end > stmt_end:
+                            returned, rval = exec_range(stmt_end + 1, block_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
                             if returned:
                                 return True, rval
                         if upd_part:
@@ -4422,8 +4571,8 @@ def _simulate_multilang_cst(
                 # E. Bounded `while (cond)` loops
                 while_m = while_re.match(stripped)
                 if while_m:
-                    has_brace = "{" in raw_line or (ln < end_ln and lines[ln].strip().startswith("{"))
-                    block_end = find_matching_brace(ln, end_ln) if has_brace else min(ln + 1, end_ln)
+                    has_brace = "{" in raw_line or (stmt_end < end_ln and lines[stmt_end].strip().startswith("{"))
+                    block_end = find_matching_brace(stmt_end, end_ln) if has_brace else min(stmt_end + 1, end_ln)
                     last_exec_line = max(last_exec_line, block_end)
                     cond_part = while_m.group(1).strip()
                     it_num = 0
@@ -4474,8 +4623,8 @@ def _simulate_multilang_cst(
                         )
                         if not cond_res:
                             break
-                        if block_end > ln:
-                            returned, rval = exec_range(ln + 1, block_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
+                        if block_end > stmt_end:
+                            returned, rval = exec_range(stmt_end + 1, block_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
                             if returned:
                                 return True, rval
                         back_state = {"iteration": it_num, "condition": cond_part, "status": "looping_back"}
@@ -4522,8 +4671,8 @@ def _simulate_multilang_cst(
                         return True, None
                     cond_eval = _eval_condition_display(cond_expr, cur_env)
                     taken = True if isinstance(cond_val, _MissingValue) else bool(cond_val)
-                    has_if_brace = "{" in raw_line or (ln < end_ln and lines[ln].strip().startswith("{"))
-                    if_end = find_matching_brace(ln, end_ln) if has_if_brace else min(ln + 1, end_ln)
+                    has_if_brace = "{" in raw_line or (stmt_end < end_ln and lines[stmt_end].strip().startswith("{"))
+                    if_end = find_matching_brace(stmt_end, end_ln) if has_if_brace else min(stmt_end + 1, end_ln)
                     last_exec_line = max(last_exec_line, if_end)
                     else_start = None
                     else_end = if_end
@@ -4541,7 +4690,7 @@ def _simulate_multilang_cst(
                             else "Execution enters the `if` body."
                         )
                     else:
-                        not_happ = f"The `if` body (L{ln + 1}–L{if_end}) is skipped because `{cond_eval}` is `false`."
+                        not_happ = f"The `if` body (L{stmt_end + 1}–L{if_end}) is skipped because `{cond_eval}` is `false`."
 
                     add_step(
                         ln,
@@ -4550,6 +4699,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="CONDITION_EVAL",
                         flow_badge="COND",
                         condition_expression=cond_expr,
@@ -4560,8 +4710,8 @@ def _simulate_multilang_cst(
                         whats_not_happening=not_happ,
                         call_frames=snapshot_frames(),
                     )
-                    if taken and if_end > ln:
-                        returned, rval = exec_range(ln + 1, if_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
+                    if taken and if_end > stmt_end:
+                        returned, rval = exec_range(stmt_end + 1, if_end - 1, cur_env, cur_uninit, cur_await, cur_fn_name, cur_params, last_cond_eval=cond_eval)
                         if returned:
                             return True, rval
                     elif not taken and else_start and else_end > else_start:
@@ -4627,6 +4777,7 @@ def _simulate_multilang_cst(
                                 snapshot_vars(cur_env, cur_uninit, cur_await),
                                 call_stack,
                                 [],
+                                end_line=stmt_end,
                                 flow_phase="INITIALIZE",
                                 flow_badge="INIT",
                                 jump_summary=f"Initialized {', '.join(changed_vars)} at Line {ln}",
@@ -4645,6 +4796,7 @@ def _simulate_multilang_cst(
                                 snapshot_vars(cur_env, cur_uninit, cur_await),
                                 call_stack,
                                 [],
+                                end_line=stmt_end,
                                 flow_phase="INITIALIZE",
                                 flow_badge="DECL",
                                 jump_summary=f"Declared {joined} (uninitialized) at Line {ln}",
@@ -4654,7 +4806,7 @@ def _simulate_multilang_cst(
                                 changed_variables=changed_vars,
                                 call_frames=snapshot_frames(),
                             )
-                        ln += 1
+                        ln = stmt_end + 1
                         continue
 
                 # H0. Subscript increments / compound writes / element mutations (`arr[j] = ...;`)
@@ -4772,6 +4924,7 @@ def _simulate_multilang_cst(
                                 snapshot_vars(cur_env, cur_uninit, cur_await),
                                 call_stack,
                                 [],
+                                end_line=stmt_end,
                                 flow_phase="BODY_EXECUTE",
                                 flow_badge="DP" if is_dp_arr else "UPDATE",
                                 timeline_tag="DP State" if is_dp_arr else "DS Update",
@@ -4783,7 +4936,7 @@ def _simulate_multilang_cst(
                                 changed_variables=[arr_name],
                                 call_frames=snapshot_frames(),
                             )
-                            ln += 1
+                            ln = stmt_end + 1
                             continue
                     except _SimStaticError as err:
                         add_step(
@@ -4818,6 +4971,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ASSIGN",
                         jump_summary=f"Updated {v} at Line {ln}",
@@ -4825,7 +4979,7 @@ def _simulate_multilang_cst(
                         changed_variables=[v],
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 aug_m = aug_re.match(stripped)
@@ -4848,6 +5002,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="BODY_EXECUTE",
                         flow_badge="ASSIGN",
                         jump_summary=f"Updated {v} at Line {ln}",
@@ -4855,7 +5010,7 @@ def _simulate_multilang_cst(
                         changed_variables=[v],
                         call_frames=snapshot_frames(),
                     )
-                    ln += 1
+                    ln = stmt_end + 1
                     continue
 
                 assign_m = assign_re.match(stripped)
@@ -4872,6 +5027,7 @@ def _simulate_multilang_cst(
                             snapshot_vars(cur_env, cur_uninit, cur_await),
                             call_stack,
                             [],
+                            end_line=stmt_end,
                             flow_phase="BODY_EXECUTE",
                             flow_badge="ERR",
                             jump_summary=f"Error at Line {ln}: {err.title}",
@@ -4881,7 +5037,7 @@ def _simulate_multilang_cst(
                             step_error=err.to_dict(),
                             call_frames=snapshot_frames(),
                         )
-                        ln += 1
+                        ln = stmt_end + 1
                         continue
                     cur_env[var_name] = val
                     cur_uninit.discard(var_name)
@@ -4896,6 +5052,7 @@ def _simulate_multilang_cst(
                         snapshot_vars(cur_env, cur_uninit, cur_await),
                         call_stack,
                         [],
+                        end_line=stmt_end,
                         flow_phase="INITIALIZE" if len(steps) <= 2 else "BODY_EXECUTE",
                         flow_badge="ASSIGN",
                         jump_summary=f"Assigned {var_name} = {val_disp} at Line {ln}",
@@ -4905,7 +5062,7 @@ def _simulate_multilang_cst(
                         changed_variables=[var_name],
                         call_frames=snapshot_frames(),
                     )
-                ln += 1
+                ln = stmt_end + 1
             return False, None
 
         # 2. Run main() / top-level executable statements / entry function
