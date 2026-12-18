@@ -1,128 +1,250 @@
 # ConceptTrace
 
-**Live Deployment:** https://concepttrace.onrender.com  
-**Category:** *Developer Education, Code Diagnostics & Logic Verification*  
-**Verification:** **118 passing pytest tests** · Zero arbitrary code execution (`eval` / `exec` / subprocesses)
+**Inspect Code. Trace Logic. Verify Mastery.**
 
-ConceptTrace is a multi-language, AST-grounded adaptive code-comprehension assessment and visual execution workstation. Instead of grading learners solely on whether their code runs or whether they can paraphrase a high-level summary, ConceptTrace parses student submissions statically across **8 programming languages** (**Python**, **C**, **C++**, **Java**, **JavaScript**, **Rust**, **Go**, and **TypeScript**), generates controlled AST/CST counterfactual mutations, simulates step-by-step execution safely up to 250 steps, and produces an auditable Evidence Graph.
+ConceptTrace is a multi-language developer platform for **static code diagnostics, complexity optimization, step-by-step visual execution, and auditable logic verification**. Built with a dark-mode-first Obsidian IDE interface and a strictly static, bounded AST/CST analysis engine, ConceptTrace helps developers, students, and educators move beyond pass/fail execution to verifiable comprehension.
 
-## Core Research Hypothesis
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-concepttrace.onrender.com-10B981?style=for-the-badge)](https://concepttrace.onrender.com)
+[![Backend Tests](https://img.shields.io/badge/Tests-127%20Passing-059669?style=for-the-badge)](#testing--verification)
+[![Security](https://img.shields.io/badge/Execution-Zero%20eval%2Fexec-3B82F6?style=for-the-badge)](#security--safety-model)
+[![Languages](https://img.shields.io/badge/Languages-8%20Supported-18181B?style=for-the-badge)](#supported-languages)
 
-> *Does adaptive, code-grounded counterfactual questioning reveal programming-concept gaps that fixed explanation questions miss?*
+---
 
-Surface memorizers can describe what a function appears to do in general terms (*"traverses the linked list and prints data"*) while still holding fragile mental models about pointer termination, tail-node handling, or `None` / `NULL` / `nullptr` / `null` / `nil` edge cases. By mutating exact syntax-tree constructs (`while temp.next is not None:` → `while temp is not None:`, `while (temp->next != NULL)` → `while (temp != NULL)`, `for temp.Next != nil` → `for temp != nil`, etc.) and checking response invariants, ConceptTrace separates fluent paraphrasing from causal code comprehension.
+## Core Workflow
+
+ConceptTrace guides every submission through a unified five-stage workspace:
+
+1. **Analyze & Detect (`1. Code`)** — Paste or write code in a blank-first split-pane IDE with non-ligature syntax highlighting. The backend parses the AST/CST to surface syntax/logic issues, classify the core DSA pattern, estimate Big-O Time & Space complexity, and propose syntax-verified optimizations.
+2. **Trace & Simulate (`2. Simulate`)** — Step through execution line by line with explicit control-flow role badges (`FUNCTION CALL`, `RETURN`, `LOOP ITERATION`, `CONDITION CHECK`, `DP STATE TRANSITION`), live call-stack frames, indexed array pill mutations, and a collapsible `stdin`/`stdout` console.
+3. **Probe Reasoning (`3. Probe`)** — Answer targeted counterfactual ("what-if") questions tied directly to critical lines in your submission. Responses render safely via Markdown with plain-English rubric breakdowns.
+4. **Evidence Proof (`4. Report`)** — Inspect a 5-step vertical **Evidence Proof Timeline** linking every verdict back to exact syntax-highlighted AST code spans, rubric invariants, and recommended next steps.
+5. **Reference Benchmark (`Benchmark`)** — Compare a Fixed Explanation Baseline (**Method A**) against ConceptTrace Adaptive Probing (**Method B**) on a controlled deterministic reference suite.
+
+---
 
 ## System Architecture
 
-ConceptTrace enforces a strict **deterministic core boundary**: all code parsing, AST/CST mutation, step-by-step execution simulation, adaptive priority selection, uncertainty tracking, and Evidence Graph construction run deterministically in Python without arbitrary code execution or free-form LLM code rewrites. Optional LLM assistance (`LLM_API_KEY`) is isolated behind strict Pydantic v2 schema validation (`RubricEvaluationOutput`, `extra="forbid"`) with a deterministic rule-based invariant matcher fallback.
-
 ```mermaid
-flowchart LR
-    Auth["Entry Auth Gate\n(Email/Password PBKDF2 + Google OAuth + Guest Demo)"] --> Sub["8-Language Code Submission\n(Python, C, C++, Java, JS, Rust, Go, TS)"]
-    Sub --> Sec["Static Security Guards\n(16KB, 300 lines, 1500 AST nodes, depth 40)"]
-    Sec --> AST["Deterministic Parser & Concept Detector\n(Python ast.parse + Tree-sitter CST — zero exec/eval)"]
-    AST --> Sim["Bounded Process Simulator\n(POST /api/simulate — max 250 steps)"]
-    AST --> Mut["Controlled Counterfactual Mutator\n(AST NodeTransformer / CST Span + Re-parse Check)"]
-    AST --> Ctrl["Adaptive Priority Controller\nP(c) = U(c) × I(c) × R(c)"]
-    Mut --> Ctrl
-    Ctrl --> Probe["Probe Delivery & Visual State Trace"]
-    Probe --> Eval["Response Evaluator\n(Separated Learner / Question / Evaluator Uncertainty + Checking Trace)"]
-    LLM["Optional OpenAI-Compatible Scorer\n(Strict Pydantic RubricEvaluationOutput\n+ <student_response> Delimiters)"] -.-> Eval
-    Eval --> Ctrl
-    Eval --> Graph["Auditable Evidence Graph DAG\nCODE_SPAN → CONCEPT → PROBE → RESPONSE → RUBRIC → FINDING"]
+flowchart TB
+    subgraph Client["Frontend · React + Vite (Obsidian UI)"]
+        UI["Landing Page & Auth Modal<br/>(Dark / Light Mode)"]
+        IDE["Split-Pane Code Studio<br/>(Syntax Highlighter + Drawer)"]
+        SIM["Step-by-Step Simulator<br/>(Call Stack + Array Pills)"]
+        PRB["Logic Probe & SafeMarkdown<br/>(Counterfactual Q&A)"]
+        RPT["5-Step Evidence Proof Timeline<br/>(Verdict + Next Steps)"]
+    end
+
+    subgraph API["Backend · FastAPI (Python)"]
+        SUB["POST /api/submissions<br/>POST /api/optimize"]
+        SIMAPI["POST /api/simulate"]
+        ASSESS["Assessment & Probe Routes"]
+        REP["Report & Benchmark Routes"]
+    end
+
+    subgraph Engine["Static Analysis & Bounded Simulation Core"]
+        TS["Tree-sitter Multi-Language<br/>AST / CST Parser (8 Languages)"]
+        DIAG["Comprehensive Diagnostics<br/>& 16 DSA Topic Classifiers"]
+        OPT["Big-O Estimator &<br/>Verified Code Optimizer"]
+        STEP["Bounded Static Simulator<br/>(MAX_STEPS=250 · MAX_OPS=2500)"]
+        DAG["Evidence DAG Builder<br/>& Rubric Invariant Evaluator"]
+    end
+
+    subgraph Data["Persistence & Security"]
+        DB[("SQLite App Database")]
+        SEC["Zero eval() / exec() / subprocess<br/>Strict CSP: script-src 'self'"]
+    end
+
+    UI --> IDE
+    IDE --> SUB
+    IDE --> SIMAPI
+    SIM --> SIMAPI
+    PRB --> ASSESS
+    RPT --> REP
+
+    SUB --> TS
+    TS --> DIAG
+    TS --> OPT
+    SIMAPI --> STEP
+    ASSESS --> DAG
+    REP --> DAG
+
+    DIAG --> DB
+    DAG --> DB
+    STEP -.-> SEC
+    UI -.-> SEC
 ```
+
+---
 
 ## Key Capabilities
 
-### 1. Multi-Language Static Analysis & Counterfactual Engine
-- **Supported Languages:** `python`, `c`, `cpp`, `java`, `javascript`, `rust`, `go`, and `typescript`.
-- **Python Core (`python_parser.py` & `concept_detector.py`):** Uses Python's stdlib `ast.parse` with iterative depth/node-count guards and deterministic `ast.NodeTransformer` mutations (`WhilePointerConditionTransformer`, `RemovePointerAdvanceTransformer`, `RangeLenMinusOneTransformer`).
-- **Tree-sitter CST Engine (`multilang_analyzer.py`):** Uses `tree-sitter` and `tree-sitter-language-pack` to detect syntax errors with exact line numbers, enforce the same `1,500`-node and `40`-depth caps, extract `linked_list_traversal`, `loops`, and `functions` spans, and verify every counterfactual CST mutation re-parses with `has_error == False`.
+### 1. Multi-Language Static Diagnostics & Complexity Optimization
+- **8 Supported Languages:** Full AST/CST structural parsing across **Python, C, C++, Java, JavaScript, Rust, Go, and TypeScript**.
+- **16 Auto-Detected DSA Patterns:** Classifies submissions into *Sorting, Dynamic Programming, Linked List, Tree, Graph, Queue, Stack, Binary Search, Two Pointers, OOP / Polymorphism, Recursion, Arrays & Hashing, Strings, Math / Number Theory, Control Flow,* and *Functions & Expressions*.
+- **Big-O Analysis & Verified Optimization:** Computes static Time and Space complexity estimates and suggests cleaner, equivalent code verified through the parser and bounded simulator (`Compare Original vs. Optimized`).
 
-### 2. Bounded Visual Process Simulator (`POST /api/simulate`)
-- Safely walks Python `ast.Module` trees and line-anchored Tree-sitter CST frames with **zero `eval()`, `exec()`, `compile()`, or subprocess execution**, capped at `MAX_SIMULATION_STEPS = 250` (`truncated: true` on infinite loops).
-- Emits step-by-step frames (`FUNCTION_DEF`, `FUNCTION_CALL`, `CONDITION_TRUE`, `CONDITION_FALSE`, `LOOP_ITERATION`, `VARIABLE_ASSIGN`, `POINTER_ADVANCE`, `CONSOLE_OUTPUT`, `RETURN`) paired with `stdout_snapshot`, `call_stack`, live `variables`, and `linked_list_nodes` for the interactive frontend playback console, variable watch, and animated pointer SVG.
+### 2. Bounded Step-by-Step Visual Execution
+- **Live Telemetry:** Displays exact active lines (including multi-line statements), `beginner_note` explanations, `control_flow_role` badges, active call frames, and cumulative `stdout_snapshot`.
+- **Array & State Visualization:** Renders mutable arrays and vectors as indexed `[i] val` pill chips that update dynamically across swaps and DP state transitions.
+- **Multi-Line & Destructuring Support:** Handles multi-line output calls (e.g., Java `System.out.println` with `Arrays.toString`), trailing-operator continuations, C/C++/Java/Go/Rust array initializers, and JS/TS destructuring swaps.
+- **Honest Execution Statuses:** Reports clear, accurate badges: `Exit 0 · Static Trace`, `Awaiting Input`, `Partial Trace`, `Step Limit Reached`, or `Trace Issue` (bounds errors / uninitialized variable reads).
 
-### 3. Topic/DSA Detection, Big-O Complexity & Verified Optimization (`POST /api/optimize`)
-- Detects DSA & programming patterns (`Linked List`, `Dynamic Programming`, `Tree`, `Graph`, `Queue`, `Stack`, `Binary Search`, `Sorting`, `Recursion`, `OOP / Polymorphism`, `Arrays & Hashing`, `Two Pointers`, `Strings`, `Math / Number Theory`, `Control Flow`, `Functions & Expressions`) across all 8 languages.
-- Computes static AST/CST Time & Space estimates (`O(1)`, `O(log n)`, `O(n)`, `O(n log n)`, `O(n^2)`, `O(2^n)`) and produces syntax-verified, output-checked optimized suggestions.
+### 3. Auditable Logic Probe & Evidence Report
+- **Safe Markdown Rendering:** Renders probe questions, answers, and rationales using `react-markdown` and `remark-gfm` with raw HTML disabled and zero `dangerouslySetInnerHTML`.
+- **Human-Readable Proof Metrics:** Translates internal rubric tracking into clear labels (`Confidence: XX% Verified`, `Core Impact`, `Tested Directly`, `Key Checks Passed`) while keeping `U(c)`, `I(c)`, and `R(c)` available as secondary tooltips.
+- **5-Step Evidence Proof Timeline:** Visually connects *Exact Code Lines Examined → Question Tested → Your Reasoning → Checks Passed vs. Missed → Final Verdict & Next Step*.
 
-### 4. Entry Authentication & Session Security
-- **Email/Password Sign Up & Sign In:** Uses stdlib `hashlib.pbkdf2_hmac("sha256", ...)` with 16-byte random salts, constant-time `hmac.compare_digest` verification, and stateless HMAC-SHA256 signed session tokens (`APP_SECRET_KEY`).
-- **Google Sign-In:** Verifies Google Identity ID tokens via `google.oauth2.id_token.verify_oauth2_token` against `GOOGLE_CLIENT_ID` (`VITE_GOOGLE_CLIENT_ID` on frontend).
-- **Guest Demo Entry:** One-click workspace entry on the landing page without requiring account registration.
+### 4. Developer-Grade Obsidian UI
+- **Theme-Aware Workspace:** Seamless switching between **Obsidian Dark** (`#09090B` canvas, `#111113` panels, `#27272A` hairline borders, `#10B981` emerald accents) and crisp **Light Mode** across every panel, including the output terminal and code boxes.
+- **Precision Editor:** Blank-first workspace with `Tab` / `Shift+Tab` 4-space indentation, non-ligature monospace typography, synchronized selection alignment, diagnostic red underlines, and a collapsible `Input (stdin)` / `Output (stdout)` / `Issues` drawer.
 
-## REST API Reference
+---
 
-All API endpoints are mounted under `/api`:
+## Supported Languages
 
-| Method | Endpoint | Purpose |
+| Language | Static AST/CST Diagnostics | Topic & Big-O Optimizer | Logic Probe & Evidence Proof | Step Simulator & `stdout` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Python** | Full | Full | Full | Full (AST-based) |
+| **C** | Full | Full | Full | Supported (CST-based) |
+| **C++** | Full | Full | Full | Supported (CST-based) |
+| **Java** | Full | Full | Full | Supported (CST-based) |
+| **JavaScript** | Full | Full | Full | Supported (CST-based) |
+| **TypeScript** | Full | Full | Full | Supported (CST-based) |
+| **Go** | Full | Full | Full | Supported (CST-based) |
+| **Rust** | Full | Full | Full | Supported (CST-based) |
+
+---
+
+## Security & Safety Model
+
+ConceptTrace is engineered to analyze untrusted user code safely on standard cloud hosting without privileged containers:
+
+- **Zero Arbitrary Code Execution:** No `eval()`, `exec()`, `compile()`, or OS subprocess spawning anywhere in the backend.
+- **Bounded Static Simulation:** Execution traces are strictly capped (`MAX_SIMULATION_STEPS = 250`, `MAX_INTERNAL_OPS = 2500`) to prevent infinite loops and resource exhaustion.
+- **Strict Frontend Hardening:** Enforces `Content-Security-Policy: script-src 'self'`, disables raw HTML injection in Markdown rendering, and forbids `dangerouslySetInnerHTML`.
+- **Flexible Access:** Supports guest entry (`Continue as Guest`) as well as authenticated sessions and runtime-configured Google OAuth (`GET /api/auth/config`).
+
+---
+
+## Project Structure
+
+```text
+concepttrace/
+├── backend/
+│   ├── app/
+│   │   ├── analyzers/
+│   │   │   ├── code_optimizer.py            # Topic/DSA detection, Big-O & optimization
+│   │   │   ├── comprehensive_diagnostics.py # Multi-language syntax & logic checks
+│   │   │   └── multilang_analyzer.py        # Tree-sitter CST extraction
+│   │   ├── api/
+│   │   │   ├── assessments.py               # Logic Probe & rubric evaluation routes
+│   │   │   ├── reports.py                   # Evidence Report & Benchmark routes
+│   │   │   ├── simulator.py                 # Step-by-step simulation endpoint
+│   │   │   └── submissions.py               # Code submission & /api/optimize routes
+│   │   ├── engine/
+│   │   │   ├── adaptive_engine.py           # Counterfactual probe selection
+│   │   │   ├── evidence_graph.py            # Auditable proof DAG builder
+│   │   │   └── execution_simulator.py       # Bounded AST/CST execution engine
+│   │   ├── models/                          # SQLAlchemy DB & Pydantic schemas
+│   │   └── services/                        # Report generation & formatting
+│   └── tests/                               # 127+ pytest cases
+└── frontend/
+    └── src/
+        ├── components/
+        │   ├── AuthModal.jsx                # Sign In / Create Account / Guest modal
+        │   ├── BenchmarkModal.jsx           # Method A vs. Method B comparison
+        │   ├── CodeEditor.jsx               # Syntax-highlighted editor + underlines
+        │   ├── ErrorBoundary.jsx            # Runtime crash isolation
+        │   ├── EvidenceReport.jsx           # 5-step vertical proof timeline
+        │   ├── ExecutionSimulator.jsx       # Two-column visual stepper + array pills
+        │   ├── QuestionCard.jsx             # Logic Probe Q&A card
+        │   └── SafeMarkdown.jsx             # CSP-safe Markdown renderer
+        ├── pages/
+        │   ├── Assessment.jsx               # Logic Probe workspace view
+        │   ├── EntryAuthPage.jsx            # Landing page & workflow preview
+        │   ├── Home.jsx                     # Split-pane IDE workspace
+        │   └── Report.jsx                   # Evidence Report wrapper view
+        ├── services/api.js                  # REST API client
+        └── index.css                        # Obsidian Dark & Light design tokens
+```
+
+---
+
+## API Overview
+
+| Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Health check (`{"status": "ok"}`) |
-| `POST` | `/api/auth/signup` | Register student or educator account (`409` on duplicate email) |
-| `POST` | `/api/auth/login` | Authenticate with email & password (`401` on invalid credentials) |
-| `POST` | `/api/auth/google` | Verify Google ID token (`400` if `GOOGLE_CLIENT_ID` unset) |
-| `GET` | `/api/auth/me` | Validate Bearer token and return current user profile |
-| `POST` | `/api/submissions` | Validate & store code submission in any of the 8 supported languages |
-| `GET` | `/api/submissions/{submission_id}` | Retrieve stored submission |
-| `POST` | `/api/submissions/{submission_id}/analyze` | Run AST/CST concept detector, store evidence spans, initialize assessment |
-| `POST` | `/api/simulate` | Run bounded AST/CST step-by-step simulator (`max 250 steps`) |
-| `POST` | `/api/optimize` | Detect DSA topic, estimate Big-O complexity, and suggest verified optimization |
-| `POST` | `/api/assessments/{assessment_id}/start` | Select Question 1 via `P(c) = U(c) × I(c) × R(c)` and persist event |
-| `POST` | `/api/assessments/{assessment_id}/answer` | Evaluate response, emit 4-step `checking_trace`, return next probe or completion |
-| `GET` | `/api/reports/{assessment_id}` | Generate/retrieve concept outcomes and traceable Evidence Graph |
-| `PATCH` | `/api/events/{event_id}/review` | Record educator review (`CONFIRMED` / `OVERRIDDEN`; optional `X-Educator-Key`) |
-| `GET` | `/api/benchmark` | Run paired Method A vs. Method B reference comparison |
+| `GET` | `/api/health` | Service health status |
+| `GET` | `/api/auth/config` | Runtime Google OAuth availability |
+| `POST` | `/api/submissions` | Analyze code (diagnostics, topic, Big-O, optimization & initial trace) |
+| `POST` | `/api/optimize` | Run standalone topic detection, Big-O estimation & optimization |
+| `POST` | `/api/simulate` | Execute bounded step-by-step simulation with optional `stdin` |
+| `POST` | `/api/assessments/{id}/answer` | Submit Logic Probe reasoning & evaluate rubric invariants |
+| `GET` | `/api/reports/{assessment_id}` | Fetch structured 5-step Evidence Proof report |
+| `GET` | `/api/benchmark` | Fetch controlled Method A vs. Method B comparison metrics |
 
-## Security, Privacy & Reliability Safeguards
+---
 
-- **Zero Arbitrary Code Execution:** Submitted code is never executed via `exec`, `eval`, `compile`, or subprocesses—all inspection, simulation, and counterfactual generation operate strictly on static `ast.parse` / Tree-sitter CSTs.
-- **Parser DoS & Resource Caps (`backend/app/core/security.py`):** Rejects empty/whitespace and null-byte submissions, enforces `16,384` byte and `300` line caps, wraps `ast.parse`/`ast.unparse` against `RecursionError`/`MemoryError`/`ValueError`, and iteratively caps AST/CST size at `1,500` nodes and `40` nesting levels.
-- **HTTP Hardening (`backend/app/main.py`):** Enforces explicit `ALLOWED_ORIGINS` CORS allowlist, security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`), sliding-window rate limiting (`30 req/min` on write endpoints), sanitized `500` error handling, and `is_relative_to` path traversal checks on SPA static serving.
-- **Prompt-Injection & Schema Isolation (`backend/app/services/llm_service.py`):** Delimits untrusted student answers inside `<student_response>...</student_response>` tags, enforces `ConfigDict(extra="forbid")` on `RubricEvaluationOutput`, and guards the offline matcher against embedded instruction overrides.
-- **Educator Review Authorization (`backend/app/api/reports.py`):** Protects `PATCH /api/events/{event_id}/review` with `X-Educator-Key` (`hmac.compare_digest`) whenever `EDUCATOR_API_KEY` is configured.
-- **SQLite Concurrency:** Configured with `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, and `PRAGMA foreign_keys=ON;`.
+## Local Development
 
-## Method A vs. Method B Reference Comparison
+### Prerequisites
+- **Python 3.10+**
+- **Node.js 18+** & **npm**
 
-The `/api/benchmark` endpoint runs a deterministic paired comparison on `sample_data/linked_list_example.py` across two reference reasoning profiles:
+### 1. Backend Setup (FastAPI)
 
-- **Method A (Fixed Explanation Questions):** Scores high-level summary keywords. Passes both **Student A (Deep Reasoner)** and **Student B (Surface Memorizer)** (`hidden_gap_detection = 0%`, `evidence_traceability = 0%`).
-- **Method B (ConceptTrace Adaptive Counterfactuals):** Probes `LL_PREDICT_01` (`while temp is not None:`) against 3 ground-truth invariants (`INV_1` tail node printing, `INV_2` `temp == None` exit, `INV_3` empty-list safety). Correctly confirms Student A (`demonstrated`, `U = 0.10`) while exposing Student B's missing invariants (`not_yet_demonstrated`, `U = 0.25`, `hidden_gap_detection = 100%`, `traceability_complete = True`).
+```bash
+cd backend
+python -m venv .venv
+```
 
-> **Scope Note:** These comparison metrics come from a controlled deterministic evaluation on `sample_data/linked_list_example.py` using two reference reasoning profiles across 3 concepts and 3 rubric invariants.
+Activate the virtual environment:
+- **Windows (PowerShell):** `.\.venv\Scripts\Activate.ps1`
+- **macOS / Linux:** `source .venv/bin/activate`
 
-## Verification & Local Development
+Install dependencies and start the server:
+```bash
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
 
-### Test Verification (`pytest`)
+### 2. Frontend Setup (React + Vite)
 
-Run the full backend test suite across parser security (`test_parser.py`), concept detection (`test_concepts.py`), counterfactuals & Evidence Graph (`test_counterfactual.py`), adaptive engine & uncertainty (`test_adaptive_engine.py`), API workflows (`test_api.py`), security hardening (`test_security_hardening.py`), authentication (`test_auth.py`), multi-language Tree-sitter CSTs (`test_multilang.py`), and bounded execution simulation (`test_simulator.py`):
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite (typically `http://localhost:5173`).
+
+---
+
+## Testing & Verification
+
+Run the automated backend test suite (`127` tests covering API routes, optimizer classification, Big-O estimation, evidence graph consistency, and multi-language simulation):
 
 ```bash
 cd backend
 pytest -v
 ```
 
-### Backend Local Run
-
-```bash
-cd backend
-python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-### Frontend Local Run & Build
+Build the production frontend bundle:
 
 ```bash
 cd frontend
-npm install
-npm run dev       # Local dev server at http://localhost:5173 (connects to http://localhost:8000/api)
-npm run build     # Production bundle output to frontend/dist/
+npm run build
 ```
 
-### Single-Service Deployment (Render)
+---
 
-Configured via [`render.yaml`](render.yaml): builds `frontend/dist` with Vite, installs backend Python dependencies, and launches `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, serving both `/api/*` endpoints and the React SPA at `https://concepttrace.onrender.com`.
+## Deployment
+
+ConceptTrace is deployed live on **Render** (`https://concepttrace.onrender.com`), serving the compiled Vite static bundle alongside the FastAPI backend.
+
+---
+
+## License & Author
+
+Built and maintained by **Shougata Sikder** ([@Shougata2003](https://github.com/Shougata2003)).
